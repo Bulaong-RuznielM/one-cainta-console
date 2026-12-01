@@ -1,0 +1,10 @@
+# Compiled output
+out/
+*.class
+
+# IDE and OS noise
+.idea/
+.vscode/
+*.iml
+desktop.ini
+Thumbs.db
