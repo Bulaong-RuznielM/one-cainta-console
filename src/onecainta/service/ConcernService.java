@@ -68,13 +68,7 @@ public class ConcernService {
     public Concern submit(ConcernCategory category, String name, String contact, String barangay,
                           String description, Priority priority, boolean requirementsReady) {
         LocalDateTime now = LocalDateTime.now();
-        String id = String.format("CNT-%04d", ++idCounter);
-        Concern c = ConcernFactory.create(category, id, name, contact, barangay, description,
-                priority, now);
-
-        c.addHistory("Concern submitted by " + name, now);
-        byId.put(id, c);
-        all.add(c);
+        Concern c = register(category, name, contact, barangay, description, priority, now);
 
         if (requirementsReady) {
             c.setStatus(Status.QUEUED);
@@ -215,6 +209,24 @@ public class ConcernService {
 
     /* ---------- Internal helpers ---------- */
 
+    /**
+     * Creates a concern, records its submission history and indexes it.
+     *
+     * <p>Citizen submissions and demo records both go through here, so the
+     * tracking-ID counter is only ever advanced in one place.</p>
+     */
+    private Concern register(ConcernCategory category, String name, String contact,
+                             String barangay, String description, Priority priority,
+                             LocalDateTime submittedAt) {
+        String id = String.format("CNT-%04d", ++idCounter);
+        Concern c = ConcernFactory.create(category, id, name, contact, barangay, description,
+                priority, submittedAt);
+        c.addHistory("Concern submitted by " + name, submittedAt);
+        byId.put(id, c);
+        all.add(c);
+        return c;
+    }
+
     /** Captures the undoable state before an admin action is applied. */
     private UndoAction snapshot(Concern c, String description) {
         return new UndoAction(c.getTrackingId(), description, c.getStatus(), c.getPriority(),
@@ -277,7 +289,10 @@ public class ConcernService {
 
         Map<Status, Integer> byStatus = new EnumMap<>(Status.class);
         for (Status s : Status.values()) byStatus.put(s, 0);
-        for (Concern c : all) byStatus.merge(c.getStatus(), 1, Integer::sum);
+        for (Concern c : all) {
+            Status s = c.getStatus();
+            byStatus.put(s, byStatus.get(s) + 1);
+        }
         sb.append("\nBy status:\n");
         for (Status s : Status.values()) {
             sb.append(String.format("  %-13s %d%n", s.getLabel(), byStatus.get(s)));
@@ -285,7 +300,10 @@ public class ConcernService {
 
         Map<Priority, Integer> byPriority = new EnumMap<>(Priority.class);
         for (Priority p : Priority.values()) byPriority.put(p, 0);
-        for (Concern c : all) byPriority.merge(c.getPriority(), 1, Integer::sum);
+        for (Concern c : all) {
+            Priority p = c.getPriority();
+            byPriority.put(p, byPriority.get(p) + 1);
+        }
         sb.append("\nBy urgency:\n");
         for (Priority p : Priority.values()) {
             sb.append(String.format("  %-13s %d%n", p.getLabel(), byPriority.get(p)));
@@ -293,7 +311,10 @@ public class ConcernService {
 
         // TreeMap keeps the barangay breakdown alphabetical for a readable report.
         Map<String, Integer> byBarangay = new TreeMap<>();
-        for (Concern c : all) byBarangay.merge(c.getBarangay(), 1, Integer::sum);
+        for (Concern c : all) {
+            String b = c.getBarangay();
+            byBarangay.put(b, byBarangay.get(b) + 1);
+        }
         sb.append("\nBy barangay:\n");
         for (Map.Entry<String, Integer> e : byBarangay.entrySet()) {
             sb.append(String.format("  %-13s %d%n", e.getKey(), e.getValue()));
@@ -329,7 +350,7 @@ public class ConcernService {
         LocalDateTime now = LocalDateTime.now();
 
         // 1) EMERGENCY filed 3 hours ago: past its 2-hour SLA and being worked on.
-        Concern flood = createSeed(ConcernCategory.FLOOD, "Maria Santos", "0917-111-2233",
+        Concern flood = register(ConcernCategory.FLOOD, "Maria Santos", "0917-111-2233",
                 "San Juan", "Knee-deep flooding along Imelda Ave near the barangay hall.",
                 Priority.EMERGENCY, now.minusHours(3));
         flood.addHistory("Requirements complete - queued for triage", now.minusHours(3));
@@ -337,7 +358,7 @@ public class ConcernService {
         flood.addHistory("Assigned to " + flood.department(), now.minusHours(2));
 
         // 2) URGENT and already resolved, to show a completed record with a remark.
-        Concern waste = createSeed(ConcernCategory.WASTE, "Jose Cruz", "0918-222-3344",
+        Concern waste = register(ConcernCategory.WASTE, "Jose Cruz", "0918-222-3344",
                 "San Andres", "Garbage not collected for 3 days near the elementary school.",
                 Priority.URGENT, now.minusHours(30));
         waste.addHistory("Requirements complete - queued for triage", now.minusHours(30));
@@ -348,7 +369,7 @@ public class ConcernService {
         waste.addHistory("Marked as RESOLVED", now.minusHours(4));
 
         // 3) ROUTINE and still waiting in the queue.
-        Concern streetlight = createSeed(ConcernCategory.STREETLIGHT, "Maria Santos", "0917-111-2233",
+        Concern streetlight = register(ConcernCategory.STREETLIGHT, "Maria Santos", "0917-111-2233",
                 "San Juan", "Streetlight near the chapel has been out for a week.",
                 Priority.ROUTINE, now.minusHours(5));
         streetlight.addHistory("Requirements complete - queued for triage", now.minusHours(5));
@@ -356,13 +377,13 @@ public class ConcernService {
         triageQueue.add(streetlight);
 
         // 4) URGENT and overdue, but requirements are still missing (SUBMITTED).
-        Concern roadDamage = createSeed(ConcernCategory.ROAD_DAMAGE, "Ana Reyes", "0919-333-4455",
+        Concern roadDamage = register(ConcernCategory.ROAD_DAMAGE, "Ana Reyes", "0919-333-4455",
                 "Sto. Domingo", "Large pothole on Riverside St. causing motorcycle accidents.",
                 Priority.URGENT, now.minusHours(26));
         roadDamage.addHistory("Waiting for missing requirements", now.minusHours(26));
 
         // 5) Fresh EMERGENCY: this becomes the head of the triage queue.
-        Concern peace = createSeed(ConcernCategory.PEACE_ORDER, "Ben Dela Cruz", "0920-444-5566",
+        Concern peace = register(ConcernCategory.PEACE_ORDER, "Ben Dela Cruz", "0920-444-5566",
                 "San Roque", "Ongoing drinking session causing noise past midnight.",
                 Priority.EMERGENCY, now.minusMinutes(20));
         peace.addHistory("Requirements complete - queued for triage", now.minusMinutes(20));
@@ -370,7 +391,7 @@ public class ConcernService {
         triageQueue.add(peace);
 
         // 6) Rejected duplicate: covers the REJECTED status and GeneralConcern.
-        Concern duplicate = createSeed(ConcernCategory.OTHER, "Liza Mercado", "0921-555-6677",
+        Concern duplicate = register(ConcernCategory.OTHER, "Liza Mercado", "0921-555-6677",
                 "Sta. Rosa", "Request for a barangay clearance schedule.",
                 Priority.ROUTINE, now.minusHours(8));
         duplicate.addHistory("Rejected: duplicate of an earlier report", now.minusHours(7));
@@ -379,18 +400,5 @@ public class ConcernService {
         // Demo data must not be undoable and the audit log starts clean.
         undoStack.clear();
         auditLog.clear();
-    }
-
-    /** Creates one demo record directly, bypassing the citizen submission flow. */
-    private Concern createSeed(ConcernCategory category, String name, String contact,
-                               String barangay, String description, Priority priority,
-                               LocalDateTime submittedAt) {
-        String id = String.format("CNT-%04d", ++idCounter);
-        Concern c = ConcernFactory.create(category, id, name, contact, barangay, description,
-                priority, submittedAt);
-        c.addHistory("Concern submitted by " + name, submittedAt);
-        byId.put(id, c);
-        all.add(c);
-        return c;
     }
 }
