@@ -31,6 +31,26 @@ java -cp out onecainta.Main
 `run.bat` does exactly those two commands. Compiled `.class` files land in `out/`, which is
 generated and safe to delete.
 
+### Single-file submission build
+
+The instructor requires one `.java` file. **`OneCaintaConsole.java`** in the project root is
+that file: every class from `src/` flattened into one source file, no packages, with
+`OneCaintaConsole` as the entry point.
+
+```bash
+javac OneCaintaConsole.java
+java OneCaintaConsole
+```
+
+It is **generated** — do not edit it by hand. Make changes in `src/`, then regenerate:
+
+```bash
+python tools/make-single.py
+```
+
+Keeping one source of truth means the file you submit can never drift from the code you
+reviewed and demoed.
+
 ### Demo accounts
 
 | Login | Credentials |
@@ -47,7 +67,10 @@ generated and safe to delete.
 Group 9 OOP - Government/
 ├── README.md                  ← this file (human context)
 ├── PROJECT_CONTEXT.md         ← pointer to docs/AI_CONTEXT.md
-├── run.bat                    ← compile + run
+├── OneCaintaConsole.java      ← generated single-file submission build
+├── run.bat                    ← compile + run the packaged version
+├── tools/
+│   └── make-single.py         ← regenerates OneCaintaConsole.java from src/
 ├── .gitignore
 ├── docs/
 │   ├── AI_CONTEXT.md          ← context document for AI assistants
