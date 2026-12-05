@@ -1,6 +1,6 @@
 # One Cainta Console — AI Context Document
 
-Last updated: 2026-12-03 (added the generated single-file submission build)
+Last updated: Dec 05 2026 (consolidated into a single hand-edited file)
 
 ---
 
@@ -29,8 +29,9 @@ admins triage, prioritize, monitor and resolve them.
 | Dependencies | **None** — standard library only |
 | UI | Console only |
 | Storage | **In memory only** — data is lost on exit |
-| Entry point | `onecainta.Main` (packaged build) · `OneCaintaConsole` (single-file submission build) |
-| Build | `run.bat`, or `javac -d out -sourcepath src src/onecainta/Main.java` |
+| Entry point | `OneCaintaConsole.main()` |
+| Source | one file: `OneCaintaConsole.java`, no packages |
+| Build | `run.bat`, or `javac -d out OneCaintaConsole.java` then `java -cp out OneCaintaConsole` |
 
 ---
 
@@ -73,13 +74,13 @@ The PDF next to it is an older export — see §9.
 
 | Concept | Where |
 |---|---|
-| **Abstraction** | `model.Concern` (abstract `department()`, `requiredDocuments()`), `user.User` (abstract `role()`) |
+| **Abstraction** | `Concern` (abstract `department()`, `requiredDocuments()`), `User` (abstract `role()`) |
 | **Encapsulation** | `Concern` fields are `private` with getters/setters; only priority, remarks and status are settable |
 | **Inheritance** | `Admin`/`Citizen` extend `User`; four `*Concern` classes extend `Concern` |
 | **Polymorphism** | `department()` / `requiredDocuments()` overridden per office; `user instanceof Admin` menu dispatch |
 | **Enums** | `ConcernCategory`, `Priority`, `Status` (each with labels, `Priority` also carries SLA hours) |
 | **Factory** | `ConcernFactory.create()` maps category → subclass |
-| **Exception handling** | `ui.InputHelper` — `NumberFormatException` and `NoSuchElementException` handled |
+| **Exception handling** | `InputHelper` — `NumberFormatException` and `NoSuchElementException` handled |
 | **Timestamps** | `LocalDateTime` + `DateTimeFormatter` |
 | **Audit log** | `List<String>` in `ConcernService`, written by every admin action |
 
@@ -87,46 +88,33 @@ The PDF next to it is an older export — see §9.
 
 ## 4. Codebase Map
 
-```
-src/onecainta/
-├── Main.java                    entry point: builds Scanner → InputHelper → ConcernApp
-├── model/
-│   ├── Concern.java             abstract base: fields, SLA, history, TRIAGE_ORDER, reports
-│   ├── ConcernCategory.java     7 categories, each with a display label
-│   ├── Priority.java            3 urgencies: weight (3/2/1) + SLA (2/24/72)
-│   ├── Status.java              5 lifecycle states
-│   ├── EngineeringConcern.java  City Engineering Office
-│   ├── SanitationConcern.java   City Environment & Sanitation Office
-│   ├── EmergencyConcern.java    MDRRMO / Barangay Dispatch
-│   ├── GeneralConcern.java      One Cainta Help Desk (fallback)
-│   └── ConcernFactory.java      category → subclass
-├── service/
-│   ├── ConcernService.java      HashMap, PriorityQueue, Stack, ArrayList, audit log, demo data
-│   └── UndoAction.java          immutable undo snapshot (package-private)
-├── ui/
-│   ├── ConcernApp.java          login, citizen menu, admin menu, tables
-│   └── InputHelper.java         defensive Scanner wrapper
-└── user/
-    ├── User.java                abstract base (protected final fields)
-    ├── Citizen.java
-    └── Admin.java
-```
+The whole program is **one file**, `OneCaintaConsole.java`, split into eight numbered
+sections in dependency order:
 
-**Dependency rule:** `ui → service → model`, and `ui → user`. `model` imports nothing from
-the project. Never introduce a cycle, and never let `model` print to the console.
+| Section | Classes | Responsibility |
+|---|---|---|
+| 1. Entry point | `OneCaintaConsole` | builds `Scanner` → `InputHelper` → `ConcernApp` |
+| 2. Enums | `ConcernCategory`, `Priority`, `Status` | fixed vocabularies; `Priority` carries SLA hours |
+| 3. Users | `User`, `Citizen`, `Admin` | abstract role model |
+| 4. Model | `Concern`, 4 subclasses, `ConcernFactory` | data, SLA, history, `TRIAGE_ORDER`, reports |
+| 5. Undo | `UndoAction` | immutable snapshot for the Stack |
+| 6. Service | `ConcernService` | HashMap, PriorityQueue, Stack, ArrayList, audit log, demo data |
+| 7. Input helper | `InputHelper` | defensive Scanner wrapper |
+| 8. UI | `ConcernApp` | login, citizen menu, admin menu, tables |
 
-**Access modifiers that matter:**
+Search for `=====` to jump between sections.
 
-- `Concern.TRIAGE_ORDER` is `public static final` because `ConcernService` lives in another package.
-- `UndoAction` is package-private: only `ConcernService` may create or read snapshots.
-- `InputHelper` methods are package-private: only `ConcernApp` uses them.
-- `User` fields are `protected final` (deliberate, so subclasses can read them). `Concern` fields are `private`.
+**Editing rules:**
 
-**Single-file submission build:** the instructor requires one `.java` file, so
-`OneCaintaConsole.java` in the repo root is generated from `src/` by
-`tools/make-single.py`. It strips the package declarations, demotes every top-level type to
-package-private except `OneCaintaConsole`, and merges the imports. Never edit that file
-directly; change `src/` and regenerate.
+- Keep the section order and the banners; they are the navigation system for a ~1,400-line file.
+- One top-level class per section. Do not nest classes.
+- Only `OneCaintaConsole` is `public`; every other type is package-private, which is what Java
+  requires when several top-level types share one file.
+- The UI calls the service, the service uses the model, and the model knows nothing about the
+  console. That direction stays even without packages.
+- `TRIAGE_ORDER` is `public static final` because `ConcernService` reads it; the other
+  package-private types (`UndoAction`, `InputHelper` methods) are internal by convention now,
+  not by compiler enforcement.
 
 ---
 
@@ -231,7 +219,7 @@ When producing code:
 - End with a short **"what changed"** summary.
 - **Do not break existing features.** If a request conflicts with §3.3, say so instead of coding it.
 - After code changes, the build command is:
-  `javac -d out -sourcepath src src/onecainta/Main.java`
+  `javac -d out OneCaintaConsole.java`
 
 ---
 
@@ -245,9 +233,9 @@ When producing code:
 - Do not use `Optional`, streams, or advanced functional idioms unless explicitly asked.
 - Do not change the SLA hours (2 / 24 / 72).
 - Do not remove the demo data or the audit log.
-- Do not collapse the packages back into one file. The single-file build is generated by
-  `tools/make-single.py`; `src/` remains the source of truth.
-- Do not edit `OneCaintaConsole.java` by hand.
+- Do not split the program back into multiple files or reintroduce packages; the instructor
+  requires one `.java` file and the repo is built around it.
+- Do not rename `OneCaintaConsole` or add a second `public` top-level class.
 
 ---
 
@@ -275,7 +263,6 @@ Before writing code, confirm you understand:
 - The SLA values: 2 / 24 / 72 hours.
 - The 7 limitations in §3.3.
 - The 5 statuses and terminal states.
-- The package boundaries and the `ui → service → model` rule.
-- That `OneCaintaConsole.java` is generated, and `src/` is the source of truth.
+- The eight-section layout and that the file is edited by hand.
 
 Then ask what the student wants to do next.

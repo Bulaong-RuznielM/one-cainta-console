@@ -2,9 +2,28 @@
    ONE CAINTA CONSOLE - Citizen Concern Tracker
    Java OOP + Data Structures | Municipality of Cainta, Rizal
 
-   Single-file submission build.  GENERATED - do not edit by hand.
-   Source of truth : src/
-   Regenerate with : python tools/make-single.py
+   BUILD     javac OneCaintaConsole.java
+             java OneCaintaConsole
+
+   CONTENTS
+     1. Entry point ..... OneCaintaConsole.main()
+     2. Enums ........... ConcernCategory, Priority, Status
+     3. Users ........... User, Citizen, Admin
+     4. Model ........... Concern + 4 subclasses + ConcernFactory
+     5. Undo ............ UndoAction
+     6. Service ......... ConcernService
+     7. Input helper .... InputHelper
+     8. UI .............. ConcernApp
+
+   QUICK REFERENCE
+     Barangays ....... ConcernApp.BARANGAYS
+     Categories ...... ConcernCategory
+     SLA hours ....... Priority
+     Demo records .... ConcernService.seedDemoData()
+     Admin password .. ConcernApp.login()
+
+   Sections are in dependency order. Search for "=====" to jump
+   between them.
 
    Aligned with the research proposal:
      - HashMap<String, Concern>  -> lookup by tracking ID
@@ -30,7 +49,7 @@ import java.util.Scanner;
 import java.util.Stack;
 import java.util.TreeMap;
 
-/* ==================== ENTRY POINT ==================== */
+/* ==================== 1. ENTRY POINT ==================== */
 
 /**
  * Entry point for One Cainta Console.
@@ -46,7 +65,7 @@ public class OneCaintaConsole {
     }
 }
 
-/* ==================== ENUMS ==================== */
+/* ==================== 2. ENUMS ==================== */
 
 /**
  * The kinds of concerns a citizen can file.
@@ -138,7 +157,7 @@ enum Status {
     }
 }
 
-/* ==================== USERS ==================== */
+/* ==================== 3. USERS ==================== */
 
 /**
  * Abstract base class for anyone who logs into the console.
@@ -206,7 +225,7 @@ class Admin extends User {
     }
 }
 
-/* ==================== MODEL ==================== */
+/* ==================== 4. MODEL ==================== */
 
 /**
  * Abstract base class for every citizen concern.
@@ -497,7 +516,7 @@ final class ConcernFactory {
     }
 }
 
-/* ==================== UNDO SNAPSHOT ==================== */
+/* ==================== 5. UNDO SNAPSHOT ==================== */
 
 /**
  * Immutable snapshot of the values an administrator can change, pushed onto the
@@ -529,7 +548,7 @@ class UndoAction {
     }
 }
 
-/* ==================== SERVICE ==================== */
+/* ==================== 6. SERVICE ==================== */
 
 /**
  * Business logic for One Cainta Console. The UI only renders what this class
@@ -917,7 +936,7 @@ class ConcernService {
     }
 }
 
-/* ==================== INPUT HELPER ==================== */
+/* ==================== 7. INPUT HELPER ==================== */
 
 /**
  * Thin, defensive wrapper around {@link Scanner}.
@@ -989,7 +1008,7 @@ class InputHelper {
     }
 }
 
-/* ==================== UI ==================== */
+/* ==================== 8. UI ==================== */
 
 /**
  * Console presentation layer: login, the citizen menu, the admin menu and all
