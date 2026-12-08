@@ -2,6 +2,9 @@
 out/
 *.class
 
+# Generated exports
+reports/
+
 # IDE and OS noise
 .idea/
 .vscode/

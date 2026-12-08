@@ -20,6 +20,7 @@
      Categories ...... ConcernCategory
      SLA hours ....... Priority
      Demo records .... ConcernService.seedDemoData()
+     Export reports .. ConcernService.exportReports()
      Admin password .. ConcernApp.login()
 
    Sections are in dependency order. Search for "=====" to jump
@@ -33,6 +34,11 @@
      - SLA: EMERGENCY 2h, URGENT 24h, ROUTINE 72h
    ================================================================== */
 
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -272,6 +278,7 @@ abstract class Concern {
     private Priority priority;
     private String remarks = "";
     private Status status = Status.SUBMITTED;
+    private LocalDateTime resolvedAt;      // set when the concern is resolved
 
     /** Append-only activity trail for this concern. */
     private final List<String> history = new ArrayList<>();
@@ -308,6 +315,12 @@ abstract class Concern {
     public boolean isOverdue() {
         if (status == Status.RESOLVED || status == Status.REJECTED) return false;
         return LocalDateTime.now().isAfter(submittedAt.plusHours(slaHours()));
+    }
+
+    /** True when the concern was resolved after its SLA deadline. */
+    public boolean wasResolvedLate() {
+        if (resolvedAt == null) return false;
+        return resolvedAt.isAfter(submittedAt.plusHours(slaHours()));
     }
 
     /** Human-readable age since submission, for example {@code "26h 14m"}. */
@@ -347,6 +360,11 @@ abstract class Concern {
         sb.append("Office      : ").append(department()).append('\n');
         sb.append("SLA         : ").append(slaHours()).append(" hour(s) by urgency\n");
         sb.append("Elapsed     : ").append(elapsedText()).append('\n');
+        if (resolvedAt != null) {
+            sb.append("Resolved    : ").append(resolvedAt.format(FMT));
+            sb.append(wasResolvedLate() ? "   (BEYOND SLA)" : "   (within SLA)");
+            sb.append('\n');
+        }
         sb.append("Description : ").append(description).append('\n');
         sb.append("Requirements: ").append(String.join(", ", requiredDocuments())).append('\n');
         sb.append("Remarks     : ").append(remarks.isEmpty() ? "(none)" : remarks).append('\n');
@@ -385,6 +403,10 @@ abstract class Concern {
     public Status getStatus() { return status; }
 
     public void setStatus(Status s) { this.status = s; }
+
+    public LocalDateTime getResolvedAt() { return resolvedAt; }
+
+    public void setResolvedAt(LocalDateTime at) { this.resolvedAt = at; }
 
     public String getRemarks() { return remarks; }
 
@@ -533,17 +555,20 @@ class UndoAction {
     final Status previousStatus;
     final Priority previousPriority;
     final String previousRemarks;
+    final LocalDateTime previousResolvedAt;
 
     /** Whether the concern was inside the triage queue before the action. */
     final boolean wasInQueue;
 
     UndoAction(String trackingId, String description, Status previousStatus,
-               Priority previousPriority, String previousRemarks, boolean wasInQueue) {
+               Priority previousPriority, String previousRemarks,
+               LocalDateTime previousResolvedAt, boolean wasInQueue) {
         this.trackingId = trackingId;
         this.description = description;
         this.previousStatus = previousStatus;
         this.previousPriority = previousPriority;
         this.previousRemarks = previousRemarks;
+        this.previousResolvedAt = previousResolvedAt;
         this.wasInQueue = wasInQueue;
     }
 }
@@ -658,8 +683,10 @@ class ConcernService {
             return "Only IN_PROGRESS concerns can be resolved. Current: " + c.getStatus().getLabel() + ".";
 
         UndoAction a = snapshot(c, "Resolve concern");
+        LocalDateTime now = LocalDateTime.now();
         c.setStatus(Status.RESOLVED);
-        c.addHistory("Marked as RESOLVED");
+        c.setResolvedAt(now);
+        c.addHistory("Marked as RESOLVED", now);
         undoStack.push(a);
         log(actor, "Resolved concern", c);
         return id + " marked RESOLVED.";
@@ -732,6 +759,7 @@ class ConcernService {
         c.setStatus(a.previousStatus);
         c.setPriority(a.previousPriority);
         c.setRemarks(a.previousRemarks);
+        c.setResolvedAt(a.previousResolvedAt);
         if (a.wasInQueue) triageQueue.add(c);
 
         c.addHistory("UNDO: " + a.description);
@@ -763,7 +791,7 @@ class ConcernService {
     /** Captures the undoable state before an admin action is applied. */
     private UndoAction snapshot(Concern c, String description) {
         return new UndoAction(c.getTrackingId(), description, c.getStatus(), c.getPriority(),
-                c.getRemarks(), triageQueue.contains(c));
+                c.getRemarks(), c.getResolvedAt(), triageQueue.contains(c));
     }
 
     private void log(String actor, String action, Concern c) {
@@ -776,6 +804,16 @@ class ConcernService {
     public int queueSize() { return triageQueue.size(); }
 
     public Concern peekQueue() { return triageQueue.peek(); }
+
+    /** Returns up to {@code limit} queued concerns, in triage order. */
+    public List<Concern> queueSnapshot(int limit) {
+        List<Concern> copy = new ArrayList<>(triageQueue);
+        copy.sort(Concern.TRIAGE_ORDER);
+        if (copy.size() > limit) {
+            return new ArrayList<>(copy.subList(0, limit));
+        }
+        return copy;
+    }
 
     public int undoDepth() { return undoStack.size(); }
 
@@ -853,6 +891,22 @@ class ConcernService {
             sb.append(String.format("  %-13s %d%n", e.getKey(), e.getValue()));
         }
 
+        int onTime = 0;
+        int late = 0;
+        int stillOpen = 0;
+        for (Concern c : all) {
+            if (c.getResolvedAt() != null) {
+                if (c.wasResolvedLate()) late++;
+                else onTime++;
+            } else if (c.getStatus() != Status.REJECTED) {
+                stillOpen++;
+            }
+        }
+        sb.append("\nSLA outcomes:\n");
+        sb.append(String.format("  %-13s %d%n", "On time", onTime));
+        sb.append(String.format("  %-13s %d%n", "Resolved late", late));
+        sb.append(String.format("  %-13s %d%n", "Still open", stillOpen));
+
         sb.append("\nBeyond SLA:\n");
         boolean any = false;
         for (Concern c : all) {
@@ -867,6 +921,70 @@ class ConcernService {
         if (!any) sb.append("  (none)\n");
         sb.append("==================================\n");
         return sb.toString();
+    }
+
+    /* ---------- Export ---------- */
+
+    /**
+     * Writes the summary report, every concern record and the audit log into
+     * the reports folder using BufferedWriter, as described in the paper.
+     */
+    public String exportReports() {
+        File dir = new File("reports");
+        if (!dir.exists() && !dir.mkdirs()) {
+            return "Could not create the reports folder.";
+        }
+        try {
+            writeSummaryFile(new File(dir, "summary.txt"));
+            writeConcernsFile(new File(dir, "concerns.txt"));
+            writeAuditFile(new File(dir, "audit_log.txt"));
+        } catch (IOException e) {
+            return "Export failed: " + e.getMessage();
+        }
+        return "Exported summary.txt, concerns.txt and audit_log.txt to "
+                + dir.getAbsolutePath();
+    }
+
+    private void writeSummaryFile(File file) throws IOException {
+        BufferedWriter w = new BufferedWriter(
+                new OutputStreamWriter(new FileOutputStream(file), "UTF-8"));
+        try {
+            w.write(summaryReport());
+        } finally {
+            w.close();
+        }
+    }
+
+    private void writeConcernsFile(File file) throws IOException {
+        BufferedWriter w = new BufferedWriter(
+                new OutputStreamWriter(new FileOutputStream(file), "UTF-8"));
+        try {
+            w.write("ONE CAINTA CONSOLE - CONCERN RECORDS\n\n");
+            for (Concern c : all) {
+                w.write(c.detailReport());
+                w.write("\n\n");
+            }
+        } finally {
+            w.close();
+        }
+    }
+
+    private void writeAuditFile(File file) throws IOException {
+        BufferedWriter w = new BufferedWriter(
+                new OutputStreamWriter(new FileOutputStream(file), "UTF-8"));
+        try {
+            w.write("ONE CAINTA CONSOLE - AUDIT LOG\n\n");
+            if (auditLog.isEmpty()) {
+                w.write("(no administrative actions yet)\n");
+            } else {
+                for (String line : auditLog) {
+                    w.write(line);
+                    w.write("\n");
+                }
+            }
+        } finally {
+            w.close();
+        }
     }
 
     /* ---------- Demo data ---------- */
@@ -898,6 +1016,7 @@ class ConcernService {
         waste.setStatus(Status.IN_PROGRESS);
         waste.addHistory("Assigned to " + waste.department(), now.minusHours(28));
         waste.setStatus(Status.RESOLVED);
+        waste.setResolvedAt(now.minusHours(4));
         waste.setRemarks("Collected by the sanitation team.");
         waste.addHistory("Marked as RESOLVED", now.minusHours(4));
 
@@ -1080,9 +1199,20 @@ class ConcernApp {
             }
 
             String name = in.readLine("Your name  : ");
-            String contact = in.readLine("Contact no.: ");
+            String contact = readContact();
+            if (contact == null) return null;   // input stream closed
             String barangay = chooseBarangay();
             return new Citizen(name, contact, barangay);
+        }
+    }
+
+    /** Reads a contact number, re-prompting until it looks like one. */
+    private String readContact() {
+        while (true) {
+            String contact = in.readLine("Contact no.: ");
+            if (contact.isEmpty()) return null;   // input stream closed
+            if (contact.matches("[0-9+\\- ]{7,15}")) return contact;
+            System.out.println("  ! Use 7-15 digits (spaces, + and - allowed).");
         }
     }
 
@@ -1127,8 +1257,9 @@ class ConcernApp {
             System.out.println("7) Undo last action");
             System.out.println("8) View audit log");
             System.out.println("9) Reports");
+            System.out.println("10) Export reports");
             System.out.println("0) Logout");
-            int choice = in.readInt("Choose: ", 0, 9);
+            int choice = in.readInt("Choose: ", 0, 10);
             switch (choice) {
                 case 1: viewAllConcerns(); break;
                 case 2: filterConcerns(); break;
@@ -1139,6 +1270,7 @@ class ConcernApp {
                 case 7: undoAction(admin); break;
                 case 8: viewAuditLog(); break;
                 case 9: System.out.println(service.summaryReport()); break;
+                case 10: System.out.println(service.exportReports()); break;
                 case 0: System.out.println("Logged out."); return;
                 default: break;
             }
@@ -1268,6 +1400,21 @@ class ConcernApp {
             System.out.println("Queue is empty.");
             return;
         }
+
+        List<Concern> top = service.queueSnapshot(5);
+        if (top.size() > 1) {
+            System.out.println("\nQueue order:");
+            System.out.printf("  %-3s %-10s %-20s %-10s %s%n",
+                    "#", "ID", "CATEGORY", "URGENCY", "BARANGAY");
+            for (int i = 0; i < top.size(); i++) {
+                Concern q = top.get(i);
+                System.out.printf("  %-3d %-10s %-20s %-10s %s%n",
+                        i + 1, q.getTrackingId(), q.getCategory().getLabel(),
+                        q.getPriority().name(), q.getBarangay());
+            }
+            System.out.println();
+        }
+
         System.out.println("Next up : " + next.getTrackingId() + " | " + next.getCategory().getLabel()
                 + " | " + next.getPriority().getLabel() + " | " + next.getBarangay()
                 + " | SLA " + next.slaHours() + "h");

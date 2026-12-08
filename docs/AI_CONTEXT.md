@@ -1,6 +1,6 @@
 # One Cainta Console — AI Context Document
 
-Last updated: Dec 05 2026 (consolidated into a single hand-edited file)
+Last updated: December 2026 (single-file app plus export, SLA outcomes and queue view)
 
 ---
 
@@ -28,7 +28,8 @@ admins triage, prioritize, monitor and resolve them.
 | Language | Java 8+ (no `var`, no records, no switch expressions) |
 | Dependencies | **None** — standard library only |
 | UI | Console only |
-| Storage | **In memory only** — data is lost on exit |
+| Storage | **In memory only** — lost on exit; explicit text export to `reports/` |
+| Export | `BufferedWriter` → `reports/summary.txt`, `concerns.txt`, `audit_log.txt` (menu 10) |
 | Entry point | `OneCaintaConsole.main()` |
 | Source | one file: `OneCaintaConsole.java`, no packages |
 | Build | `run.bat`, or `javac -d out OneCaintaConsole.java` then `java -cp out OneCaintaConsole` |
@@ -38,7 +39,7 @@ admins triage, prioritize, monitor and resolve them.
 ## 3. The Research Paper
 
 Source of truth: `docs/GROUP 9 OOP - Government_Paper.docx`.
-The PDF next to it is an older export — see §9.
+The PDF next to it is the current export.
 
 ### 3.1 Problem statement (the four questions the code answers)
 
@@ -51,18 +52,19 @@ The PDF next to it is an older export — see §9.
 
 | Feature | Description |
 |---|---|
-| **User Authentication & Roles** | Separate Admin and Citizen access via predefined demo accounts and role-specific menus. |
+| **User Authentication & Roles** | Separate Admin and Citizen access via demo credentials (one predefined citizen, one admin password) plus a guest citizen login and role-specific menus. |
 | **Concern Submission** | Citizen provides name, contact, barangay, concern type, description. Each gets a unique tracking ID + timestamp. |
 | **Priority-Based Triage** | PriorityQueue orders by **urgency → submission time → tracking ID**. |
 | **Status Tracking** | Lifecycle: SUBMITTED → QUEUED → IN_PROGRESS → RESOLVED / REJECTED. |
-| **SLA Monitoring** | EMERGENCY = **2 h**, URGENT = **24 h**, ROUTINE = **72 h**. Overdue concerns flagged. |
+| **SLA Monitoring** | EMERGENCY = **2 h**, URGENT = **24 h**, ROUTINE = **72 h**. Open concerns are flagged when overdue; resolved concerns are reported as on time or late. |
 | **Administrative Undo** | Stack reverses the latest admin action (status changes, urgency overrides, remarks). |
 | **Reports & Filtering** | Summaries by status, barangay, urgency, SLA breach. Filter by reporter, barangay, status, urgency, concern type. |
+| **File Output** | `BufferedWriter` writes the summary, all concern records and the audit log to `reports/` (admin menu 10). |
 | **Sample Data** | Preloaded demo records on startup. |
 
 ### 3.3 Limitations (intentional — do NOT "fix" these)
 
-1. No database and no persistent storage — RAM only.
+1. No database and no automatic persistence — RAM only; explicit text export is allowed and required.
 2. No GUI, web or mobile client, and no SMS or email notifications.
 3. No file uploads and no identity verification.
 4. No password encryption or account management (demo password only).
@@ -96,9 +98,9 @@ sections in dependency order:
 | 1. Entry point | `OneCaintaConsole` | builds `Scanner` → `InputHelper` → `ConcernApp` |
 | 2. Enums | `ConcernCategory`, `Priority`, `Status` | fixed vocabularies; `Priority` carries SLA hours |
 | 3. Users | `User`, `Citizen`, `Admin` | abstract role model |
-| 4. Model | `Concern`, 4 subclasses, `ConcernFactory` | data, SLA, history, `TRIAGE_ORDER`, reports |
-| 5. Undo | `UndoAction` | immutable snapshot for the Stack |
-| 6. Service | `ConcernService` | HashMap, PriorityQueue, Stack, ArrayList, audit log, demo data |
+| 4. Model | `Concern`, 4 subclasses, `ConcernFactory` | data, SLA (incl. `resolvedAt`), history, `TRIAGE_ORDER`, reports |
+| 5. Undo | `UndoAction` | immutable snapshot for the Stack (incl. `resolvedAt`) |
+| 6. Service | `ConcernService` | HashMap, PriorityQueue, Stack, ArrayList, audit log, export, demo data |
 | 7. Input helper | `InputHelper` | defensive Scanner wrapper |
 | 8. UI | `ConcernApp` | login, citizen menu, admin menu, tables |
 
@@ -139,7 +141,9 @@ RESOLVED and REJECTED are **terminal**. A concern only sits in the queue while Q
 - `Priority` carries the hours: EMERGENCY 2, URGENT 24, ROUTINE 72. **Never change these.**
 - The clock starts at `submittedAt`, and `Concern.slaHours()` reads the **current** priority, so
   an urgency override immediately changes the deadline.
-- `isOverdue()` returns false for RESOLVED and REJECTED.
+- `isOverdue()` returns false for RESOLVED and REJECTED; those states are judged by
+  `wasResolvedLate()` instead.
+- `resolve()` stamps `resolvedAt`; undo restores the previous value, including null.
 
 ### 5.3 Triage order
 
@@ -150,8 +154,8 @@ O(n) scans. That is acceptable at prototype scale and should be stated honestly 
 ### 5.4 Undo
 
 - One snapshot per admin action; `undoLast()` pops exactly one.
-- Snapshot stores previous status, previous priority, previous remarks, and whether the concern
-  was in the queue, so queue membership is restored too.
+- Snapshot stores previous status, previous priority, previous remarks, previous `resolvedAt`,
+  and whether the concern was in the queue, so queue membership is restored too.
 - Undo is itself appended to the concern history (`UNDO: ...`) and to the audit log. History is
   append-only; never delete entries.
 - Demo data is **not** undoable: `seedDemoData()` clears the stack and the audit log at the end.
@@ -170,14 +174,14 @@ O(n) scans. That is acceptable at prototype scale and should be stated honestly 
 ### 5.7 Demo data
 
 `seedDemoData()` builds six records with **back-dated timestamps** so the SLA report is not
-empty on a fresh run. It covers all five statuses, all four concern subclasses, and two
-overdue concerns. Do not "simplify" this back to `LocalDateTime.now()` — the panel would never
-see an SLA breach.
+empty on a fresh run. It covers all five statuses, all four concern subclasses, two
+overdue concerns and one resolved-late concern. Do not "simplify" this back to
+`LocalDateTime.now()` — the panel would never see an SLA breach.
 
 ### 5.8 Accounts and menu ranges
 
 - Admin password `admin123`; demo citizen is Maria Santos (San Juan).
-- Citizen menu accepts `0–3`; admin menu accepts `0–9`; login accepts `0–3`.
+- Citizen menu accepts `0–3`; admin menu accepts `0–10`; login accepts `0–3`.
 - Seven barangays: San Juan, San Andres, San Isidro, Sto. Domingo, San Roque, Sta. Rosa, Sto. Niño.
 
 ### 5.9 Output formats
@@ -185,6 +189,14 @@ see an SLA breach.
 - History entry: `[MMM dd, yyyy HH:mm] text`.
 - Audit entry: `[MMM dd, yyyy HH:mm:ss] actor | action | CNT-XXXX`.
 - Tables use `printf` with fixed widths; `summaryLine()` is the shared row formatter.
+
+### 5.10 Export
+
+- Menu 10 calls `exportReports()`, writing `reports/summary.txt`, `reports/concerns.txt` and
+  `reports/audit_log.txt` with `BufferedWriter` (UTF-8), overwriting on each run.
+- Export failures return a message; they never crash the console.
+- Export is read-only: it is not written to the audit log.
+- `reports/` is gitignored; never commit exported files.
 
 ---
 
@@ -225,7 +237,8 @@ When producing code:
 
 ## 8. Do Not Do
 
-- Do not add a database, ORM, JDBC, JSON files, or file I/O for persistence.
+- Do not add a database, ORM, JDBC, or JSON persistence. Explicit `BufferedWriter` export to
+  `reports/` is required by the paper and already implemented.
 - Do not add Swing/JavaFX or any GUI.
 - Do not add external libraries.
 - Do not add SMS/email hooks.
@@ -239,18 +252,20 @@ When producing code:
 
 ---
 
-## 9. Known Paper Gaps (paper-side, not code-side)
+## 9. Paper Status (kept in sync with the code)
 
-Flag these, but do not invent content for them:
+The paper in `docs/` is the current revision:
 
-- Table of Contents is blank.
-- **Conceptual Framework**, **Theoretical Framework**, **Hypothesis** and **Significance of the
-  Study** headings are empty.
-- The **Status** definition was corrected in the `.docx` on 2026-12-01 to read
-  "Submitted, Queued, In Progress, Resolved, or Rejected" (it previously said "Open, In Progress,
-  Resolved, or Closed", which contradicted the enum). **The PDF is still the older export** and
-  must be re-exported from Word.
-- Page numbers/cross-references may shift after that edit and should be checked before printing.
+- The ToC lists only 1.1 Background, 1.2 Statement, 1.3 Scope and Delimitation and 1.4 Definition
+  of Terms. The four sections (Conceptual Framework, Theoretical Framework, Hypothesis,
+  Significance) were **deliberately removed** by the group; do not re-add them to the ToC without
+  real content.
+- The **Status** definition reads "Submitted, Queued, In Progress, Resolved, or Rejected".
+- **File Output** is implemented (`BufferedWriter`, menu 10), and the Limitations paragraph is
+  accurate.
+- The title page reads "December 2026" and the ToC page numbers match the exported PDF.
+
+Any further paper edit must be followed by a Word export so the PDF stays current.
 
 ---
 
@@ -263,6 +278,7 @@ Before writing code, confirm you understand:
 - The SLA values: 2 / 24 / 72 hours.
 - The 7 limitations in §3.3.
 - The 5 statuses and terminal states.
+- The export contract (menu 10 → `reports/`) and the `resolvedAt` SLA outcomes.
 - The eight-section layout and that the file is edited by hand.
 
 Then ask what the student wants to do next.
