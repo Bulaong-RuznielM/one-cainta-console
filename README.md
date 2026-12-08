@@ -163,3 +163,5 @@ the panel only ever sees actions performed live during the demo.
   the section map. Load this before asking an assistant to change the code.
 - `docs/GROUP 9 OOP - Government_Paper.docx` — the research paper (source of truth).
   The PDF beside it is the current export; re-export from Word after any paper edit.
+- `docs/deck/One Cainta Console - Deck.pptx` — the nine-slide presentation; the PDF export
+  sits beside it.
