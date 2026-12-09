@@ -13,7 +13,7 @@
      5. Undo ............ UndoAction
      6. Service ......... ConcernService
      7. Input helper .... InputHelper
-     8. UI .............. ConcernApp
+     8. UI .............. ConcernApp, ConsoleScreen
 
    QUICK REFERENCE
      Barangays ....... ConcernApp.BARANGAYS
@@ -35,6 +35,7 @@
    ================================================================== */
 
 import java.io.BufferedWriter;
+import java.io.Console;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -241,9 +242,10 @@ class Admin extends User {
  * declare the office that handles it and the documents a citizen must
  * prepare.</p>
  *
- * <p><b>Abstraction + Encapsulation:</b> fields are private and only the three
- * values an administrator may legitimately change (priority, remarks, status)
- * expose setters.</p>
+ * <p><b>Abstraction + Encapsulation:</b> fields are private; the mutable state
+ * (priority, status, remarks and {@code resolvedAt}) has setters. Administrators
+ * change priority, status and remarks through the service; {@code resolvedAt} is
+ * stamped by {@code resolve()} and restored by undo.</p>
  */
 abstract class Concern {
 
@@ -330,6 +332,32 @@ abstract class Concern {
         return String.format("%dh %02dm", minutes / 60, minutes % 60);
     }
 
+    /** Deadline calculated from the filing time and current urgency. */
+    public LocalDateTime dueAt() {
+        return submittedAt.plusHours(slaHours());
+    }
+
+    /** Human-readable SLA state for the detail view. */
+    public String slaStateText() {
+        if (status == Status.REJECTED) return "closed - rejected (no SLA outcome)";
+        if (resolvedAt != null) {
+            return wasResolvedLate() ? "resolved late (BEYOND SLA)" : "resolved within SLA";
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime due = dueAt();
+        if (now.isAfter(due)) return "OVERDUE by " + durationText(due, now);
+        return "time left " + durationText(now, due);
+    }
+
+    /** Formats a non-negative duration as "2h 05m" or "14m". */
+    private static String durationText(LocalDateTime from, LocalDateTime to) {
+        long minutes = Duration.between(from, to).toMinutes();
+        if (minutes < 0) minutes = 0;
+        long h = minutes / 60;
+        long m = minutes % 60;
+        return h == 0 ? m + "m" : h + "h " + String.format("%02dm", m);
+    }
+
     /* ---------- History ---------- */
 
     /** Appends a timestamped history entry using the current time. */
@@ -346,6 +374,15 @@ abstract class Concern {
 
     /** Full record shown when a concern is opened. */
     public String detailReport() {
+        return detailReport(0);
+    }
+
+    /**
+     * Full record shown when a concern is opened.
+     *
+     * @param queuePosition 1-based position in the triage queue, or 0 when not queued
+     */
+    public String detailReport(int queuePosition) {
         StringBuilder sb = new StringBuilder();
         sb.append("-------------------------------------------------\n");
         sb.append("Tracking ID : ").append(trackingId).append('\n');
@@ -357,6 +394,11 @@ abstract class Concern {
         sb.append("Barangay    : ").append(barangay).append('\n');
         sb.append("Reporter    : ").append(reporterName).append(" (").append(contact).append(")\n");
         sb.append("Submitted   : ").append(submittedAt.format(FMT)).append('\n');
+        sb.append("Due         : ").append(dueAt().format(FMT)).append('\n');
+        sb.append("SLA state   : ").append(slaStateText()).append('\n');
+        if (queuePosition > 0) {
+            sb.append("Queue       : #").append(queuePosition).append('\n');
+        }
         sb.append("Office      : ").append(department()).append('\n');
         sb.append("SLA         : ").append(slaHours()).append(" hour(s) by urgency\n");
         sb.append("Elapsed     : ").append(elapsedText()).append('\n');
@@ -576,8 +618,9 @@ class UndoAction {
 /* ==================== 6. SERVICE ==================== */
 
 /**
- * Business logic for One Cainta Console. The UI only renders what this class
- * returns; every rule lives here.
+ * Business logic and data-structure operations for One Cainta Console. The UI
+ * renders what this class returns and keeps only the category-to-urgency
+ * suggestion; all shared state rules live here.
  *
  * <p><b>Data structures used (and why):</b></p>
  * <ul>
@@ -815,7 +858,37 @@ class ConcernService {
         return copy;
     }
 
+    /** 1-based position in the triage queue, or 0 when the concern is not queued. */
+    public int queuePosition(String id) {
+        Concern target = find(id);
+        if (target == null) return 0;
+        List<Concern> q = queueSnapshot(Integer.MAX_VALUE);
+        for (int i = 0; i < q.size(); i++) {
+            if (q.get(i).getTrackingId().equals(target.getTrackingId())) {
+                return i + 1;
+            }
+        }
+        return 0;
+    }
+
+    /** Concerns that can still be updated, overridden, remarked on or rejected. */
+    public List<Concern> openConcerns() {
+        List<Concern> result = new ArrayList<>();
+        for (Concern c : all) {
+            if (c.getStatus() != Status.REJECTED && c.getResolvedAt() == null) {
+                result.add(c);
+            }
+        }
+        return result;
+    }
+
     public int undoDepth() { return undoStack.size(); }
+
+    /** Description of the action that the next undo would reverse, or null. */
+    public String peekUndoDescription() {
+        return undoStack.isEmpty() ? null
+                : undoStack.peek().description + " | " + undoStack.peek().trackingId;
+    }
 
     /** Master list. Treat as read-only outside the service. */
     public List<Concern> all() { return all; }
@@ -1090,6 +1163,30 @@ class InputHelper {
         }
     }
 
+    /** Reads a line without treating an empty line as an error; used for pauses. */
+    String readLineOrEmpty(String prompt) {
+        System.out.print(prompt);
+        try {
+            String line = sc.nextLine();
+            return line == null ? "" : line.trim();
+        } catch (NoSuchElementException e) {
+            return "";
+        }
+    }
+
+    /** Reads a password without echoing when a real console is available. */
+    String readPassword(String prompt) {
+        Console console = System.console();
+        if (console == null) {
+            return readLine(prompt);
+        }
+        char[] chars = console.readPassword(prompt);
+        if (chars == null) return "";
+        String value = new String(chars);
+        Arrays.fill(chars, '\0');
+        return value;
+    }
+
     /** Reads an integer inside {@code [min, max]}, re-prompting on bad input. */
     int readInt(String prompt, int min, int max) {
         while (true) {
@@ -1130,12 +1227,54 @@ class InputHelper {
 /* ==================== 8. UI ==================== */
 
 /**
- * Console presentation layer: login, the citizen menu, the admin menu and all
- * table/report formatting.
+ * Screen-marker helper for the plain console UI.
  *
- * <p>No business rule is implemented here. The UI collects input, calls
- * {@link ConcernService}, and prints whatever the service returns, which keeps
- * the data structures testable and the menus easy to defend.</p>
+ * <p>The console is never cleared. Every screen gets a numbered header and a
+ * matching footer so the newest output is obvious even when older screens stay
+ * in the scrollback.</p>
+ */
+class ConsoleScreen {
+
+    private static final String RULE =
+            "==============================================================================";
+    private static final String THIN =
+            "------------------------------------------------------------------------------";
+
+    private static int screenNumber = 0;
+
+    private ConsoleScreen() {
+        // Utility class: never instantiated.
+    }
+
+    static void begin(String title, String subtitle) {
+        screenNumber++;
+        System.out.println();
+        System.out.println(RULE);
+        System.out.println(" >> LATEST SCREEN " + screenNumber + " | " + title
+                + (subtitle == null || subtitle.isEmpty() ? "" : " | " + subtitle));
+        System.out.println(RULE);
+    }
+
+    static void end(String hint) {
+        System.out.println(THIN);
+        System.out.println(" [SCREEN " + screenNumber + "] " + hint);
+    }
+
+    static void pause(InputHelper in) {
+        System.out.println();
+        in.readLineOrEmpty("Press Enter to continue...");
+        System.out.println();
+    }
+}
+
+/**
+ * Console presentation layer: login, the citizen menu, the admin menu, all
+ * table/report formatting, the numbered concern browser and the shared detail
+ * view.
+ *
+ * <p>The UI collects input, calls {@link ConcernService}, and renders what the
+ * service returns. The only rule kept here is the category-to-urgency
+ * suggestion, which is passed to the service.</p>
  */
 class ConcernApp {
 
@@ -1151,13 +1290,8 @@ class ConcernApp {
         this.in = in;
     }
 
-    /** Program loop: banner, demo data, then login sessions until exit. */
+    /** Program loop: seed demo data, then login sessions until exit. */
     public void run() {
-        System.out.println("\n======================================================");
-        System.out.println("   ONE CAINTA CONSOLE");
-        System.out.println("   Citizen Concern & Reporting Tracker");
-        System.out.println("   Municipality of Cainta, Rizal");
-        System.out.println("======================================================");
         service.seedDemoData();
 
         while (true) {
@@ -1178,23 +1312,31 @@ class ConcernApp {
 
     private User login() {
         while (true) {
-            System.out.println("\n--- LOGIN ---");
+            ConsoleScreen.begin("ONE CAINTA CONSOLE", "Citizen Concern Tracker");
+            System.out.println("Municipality of Cainta, Rizal");
+            System.out.println();
             System.out.println("1) Citizen login");
             System.out.println("2) Demo citizen (Maria Santos - San Juan)");
             System.out.println("3) Admin login");
             System.out.println("0) Exit");
-            int choice = in.readInt("Choose: ", 0, 3);
+            ConsoleScreen.end("0 exit | ? help");
 
+            int choice = readMenuChoice(0, 3);
+            if (choice == -1) {
+                showHelp();
+                continue;
+            }
             if (choice == 0) return null;
-
             if (choice == 2) {
                 return new Citizen("Maria Santos", "0917-111-2233", "San Juan");
             }
             if (choice == 3) {
+                System.out.println();
                 System.out.println("(Demo admin password: admin123)");
-                String pwd = in.readLine("Password: ");
+                String pwd = in.readPassword("Password: ");
                 if (pwd.equals("admin123")) return new Admin("Admin");
                 System.out.println("  ! Wrong password.");
+                ConsoleScreen.pause(in);
                 continue;
             }
 
@@ -1202,6 +1344,11 @@ class ConcernApp {
             String contact = readContact();
             if (contact == null) return null;   // input stream closed
             String barangay = chooseBarangay();
+            System.out.println("Continue as " + name + " (" + barangay + ")?");
+            if (!in.confirm("Confirm")) {
+                ConsoleScreen.pause(in);
+                continue;
+            }
             return new Citizen(name, contact, barangay);
         }
     }
@@ -1219,22 +1366,26 @@ class ConcernApp {
     /* ---------- Citizen menu ---------- */
 
     private void citizenMenu(Citizen s) {
-        System.out.println("\n======================================================");
-        System.out.println("  Welcome, " + s.getName() + " (" + s.getBarangay() + ")");
-        System.out.println("  Role: " + s.role());
-        System.out.println("======================================================");
         while (true) {
-            System.out.println("\n--- CITIZEN MENU ---");
+            ConsoleScreen.begin("CITIZEN MENU", s.getName() + " | " + s.getBarangay());
             System.out.println("1) Submit a concern");
             System.out.println("2) Track a concern by ID");
-            System.out.println("3) View my concerns");
+            System.out.println("3) My concerns");
             System.out.println("0) Logout");
-            int choice = in.readInt("Choose: ", 0, 3);
+            ConsoleScreen.end("1-3 choose | 0 logout | ? help");
+
+            int choice = readMenuChoice(0, 3);
+            if (choice == -1) {
+                showHelp();
+                continue;
+            }
             switch (choice) {
                 case 1: submitConcern(s); break;
-                case 2: trackConcern(); break;
+                case 2: trackConcern(s); break;
                 case 3: viewMyConcerns(s); break;
-                case 0: System.out.println("Logged out."); return;
+                case 0:
+                    System.out.println("Logged out.");
+                    return;
                 default: break;
             }
         }
@@ -1243,14 +1394,12 @@ class ConcernApp {
     /* ---------- Admin menu ---------- */
 
     private void adminMenu(Admin admin) {
-        System.out.println("\n======================================================");
-        System.out.println("  ADMIN CONSOLE - One Cainta");
-        System.out.println("======================================================");
         while (true) {
-            System.out.println("\n--- ADMIN MENU ---");
+            ConsoleScreen.begin("ADMIN MENU",
+                    "Queue " + service.queueSize() + " | Overdue " + countOverdue());
             System.out.println("1) View all concerns");
             System.out.println("2) Filter concerns");
-            System.out.println("3) Triage console (process next priority)");
+            System.out.println("3) Triage console");
             System.out.println("4) Update a concern");
             System.out.println("5) Override urgency");
             System.out.println("6) Add remark");
@@ -1259,50 +1408,105 @@ class ConcernApp {
             System.out.println("9) Reports");
             System.out.println("10) Export reports");
             System.out.println("0) Logout");
-            int choice = in.readInt("Choose: ", 0, 10);
+            ConsoleScreen.end("1-10 choose | 0 logout | ? help");
+
+            int choice = readMenuChoice(0, 10);
+            if (choice == -1) {
+                showHelp();
+                continue;
+            }
             switch (choice) {
-                case 1: viewAllConcerns(); break;
-                case 2: filterConcerns(); break;
+                case 1: viewAllConcerns(admin); break;
+                case 2: filterConcerns(admin); break;
                 case 3: triageConsole(admin); break;
                 case 4: updateConcern(admin); break;
                 case 5: overridePriority(admin); break;
                 case 6: addRemark(admin); break;
                 case 7: undoAction(admin); break;
                 case 8: viewAuditLog(); break;
-                case 9: System.out.println(service.summaryReport()); break;
-                case 10: System.out.println(service.exportReports()); break;
-                case 0: System.out.println("Logged out."); return;
+                case 9: viewReports(); break;
+                case 10: exportReports(); break;
+                case 0:
+                    System.out.println("Logged out.");
+                    return;
                 default: break;
             }
         }
     }
 
+    private int countOverdue() {
+        int count = 0;
+        for (Concern c : service.all()) {
+            if (c.isOverdue()) count++;
+        }
+        return count;
+    }
+
     /* ---------- Citizen: submit ---------- */
 
     private void submitConcern(Citizen s) {
-        System.out.println("\n--- SUBMIT A CONCERN ---");
+        ConsoleScreen.begin("SUBMIT A CONCERN", s.getName() + " | " + s.getBarangay());
         ConcernCategory category = chooseCategory();
         String description = in.readLine("Describe the issue: ");
         Priority priority = suggestPriority(category);
-        System.out.println("Auto-assigned urgency: " + priority.getLabel()
-                + " (SLA " + priority.getSlaHours() + " hour(s))");
 
         // Throw-away object used only to ask the subclass which documents it needs.
         Concern probe = ConcernFactory.create(category, "TEMP", s.getName(), s.getContact(),
                 s.getBarangay(), description, priority, LocalDateTime.now());
-        System.out.println("\nPlease prepare these requirements:");
+        System.out.println();
+        System.out.println("Auto-assigned urgency: " + priority.getLabel()
+                + " (SLA " + priority.getSlaHours() + " hour(s))");
+        System.out.println("Please prepare these requirements:");
         for (String d : probe.requiredDocuments()) {
             System.out.println("   [ ] " + d);
         }
         boolean ready = in.confirm("Are all of these ready now?");
 
-        Concern c = service.submit(category, s.getName(), s.getContact(), s.getBarangay(),
-                description, priority, ready);
-        System.out.println("\nConcern recorded. Tracking ID: " + c.getTrackingId());
-        System.out.println("Handled by : " + c.department());
-        System.out.println("Status     : " + c.getStatus().getLabel());
-        if (!ready) {
-            System.out.println("Note: submit requirements in person so it can be queued.");
+        while (true) {
+            ConsoleScreen.begin("SUBMIT PREVIEW", category.getLabel());
+            System.out.println("Name       : " + s.getName());
+            System.out.println("Contact    : " + s.getContact());
+            System.out.println("Barangay   : " + s.getBarangay());
+            System.out.println("Category   : " + category.getLabel());
+            System.out.println("Description: " + description);
+            System.out.println("Urgency    : " + priority.getLabel()
+                    + " (auto-assigned, SLA " + priority.getSlaHours() + "h)");
+            System.out.println("Documents  : " + String.join(", ", probe.requiredDocuments()));
+            System.out.println("Ready      : " + (ready
+                    ? "yes - will be QUEUED"
+                    : "no - will stay SUBMITTED"));
+            ConsoleScreen.end("1 submit | 2 edit description | 3 change readiness | 0 cancel");
+
+            int choice = readMenuChoice(0, 3);
+            if (choice == -1) {
+                showHelp();
+                continue;
+            }
+            if (choice == 0) {
+                System.out.println("Cancelled - no concern created.");
+                return;
+            }
+            if (choice == 2) {
+                description = in.readLine("Describe the issue: ");
+                continue;
+            }
+            if (choice == 3) {
+                ready = in.confirm("Are all of these ready now?");
+                continue;
+            }
+
+            Concern c = service.submit(category, s.getName(), s.getContact(), s.getBarangay(),
+                    description, priority, ready);
+            ConsoleScreen.begin("CONCERN RECORDED", c.getTrackingId());
+            System.out.println("Tracking ID: " + c.getTrackingId());
+            System.out.println("Handled by : " + c.department());
+            System.out.println("Status     : " + c.getStatus().getLabel());
+            if (!ready) {
+                System.out.println("Note: submit requirements in person so it can be queued.");
+            }
+            ConsoleScreen.end("Press Enter to return");
+            ConsoleScreen.pause(in);
+            return;
         }
     }
 
@@ -1320,133 +1524,245 @@ class ConcernApp {
 
     /* ---------- Citizen: track / view own ---------- */
 
-    private void trackConcern() {
+    private void trackConcern(Citizen s) {
+        System.out.println();
         String id = in.readLine("Enter tracking ID: ");
         Concern c = service.find(id);
         if (c == null) {
             System.out.println("No concern found with that ID.");
-        } else {
-            System.out.println(c.detailReport());
+            ConsoleScreen.pause(in);
+            return;
         }
+        showConcernDetail(c, s, false);
     }
 
     private void viewMyConcerns(Citizen s) {
-        List<Concern> mine = service.byReporter(s.getName());
-        System.out.println("\nConcerns filed by " + s.getName() + ": " + mine.size());
-        if (mine.isEmpty()) {
-            System.out.println("(none yet)");
-            return;
+        while (true) {
+            List<Concern> mine = service.byReporter(s.getName());
+            Concern c = pickConcern("MY CONCERNS", s.getName(), mine);
+            if (c == null) return;
+            showConcernDetail(c, s, false);
         }
-        printConcernTable(mine);
     }
 
-    /* ---------- Admin: view / filter ---------- */
+    /* ---------- Admin: view / filter / detail ---------- */
 
-    private void viewAllConcerns() {
-        List<Concern> all = service.all();
-        System.out.println("\nAll concerns: " + all.size());
-        if (all.isEmpty()) {
-            System.out.println("(none)");
-            return;
+    private void viewAllConcerns(Admin admin) {
+        while (true) {
+            Concern c = pickConcern("ALL CONCERNS", "Every record", service.all());
+            if (c == null) return;
+            showConcernDetail(c, admin, true);
         }
-        printConcernTable(all);
     }
 
-    private void filterConcerns() {
-        System.out.println("\n--- FILTER CONCERNS ---");
+    private void filterConcerns(Admin admin) {
+        ConsoleScreen.begin("FILTER CONCERNS", "Choose one criterion");
         System.out.println("1) By barangay");
         System.out.println("2) By status");
         System.out.println("3) By urgency");
         System.out.println("4) By concern type");
         System.out.println("5) By reporter");
         System.out.println("0) Cancel");
+        ConsoleScreen.end("0 cancel");
         int ch = in.readInt("Choose: ", 0, 5);
 
         List<Concern> res = null;
+        String criteria = "";
         if (ch == 1) {
-            res = service.filter(chooseBarangay(), null, null, null, null);
+            String b = chooseBarangay();
+            criteria = "Barangay: " + b;
+            res = service.filter(b, null, null, null, null);
         } else if (ch == 2) {
-            res = service.filter(null, chooseStatus(), null, null, null);
+            Status st = chooseStatus();
+            criteria = "Status: " + st.getLabel();
+            res = service.filter(null, st, null, null, null);
         } else if (ch == 3) {
-            res = service.filter(null, null, choosePriority(), null, null);
+            Priority p = choosePriority();
+            criteria = "Urgency: " + p.getLabel();
+            res = service.filter(null, null, p, null, null);
         } else if (ch == 4) {
-            res = service.filter(null, null, null, chooseCategory(), null);
+            ConcernCategory cat = chooseCategory();
+            criteria = "Type: " + cat.getLabel();
+            res = service.filter(null, null, null, cat, null);
         } else if (ch == 5) {
-            res = service.filter(null, null, null, null, in.readLine("Reporter name: "));
+            String reporter = in.readLine("Reporter name: ");
+            criteria = "Reporter: " + reporter;
+            res = service.filter(null, null, null, null, reporter);
         }
 
         if (res == null) return;   // 0 = cancel
 
-        System.out.println("\nMatches: " + res.size());
-        if (!res.isEmpty()) printConcernTable(res);
+        while (true) {
+            Concern c = pickConcern("FILTER RESULTS", criteria, res);
+            if (c == null) return;
+            showConcernDetail(c, admin, true);
+        }
+    }
+
+    /**
+     * Numbered browser. Returns the selected concern, or null when the user
+     * backs out or the input stream closes.
+     */
+    private Concern pickConcern(String title, String subtitle, List<Concern> list) {
+        if (list.isEmpty()) {
+            ConsoleScreen.begin(title, subtitle + " | 0 record(s)");
+            System.out.println("(none)");
+            ConsoleScreen.end("0 back");
+            ConsoleScreen.pause(in);
+            return null;
+        }
+
+        ConsoleScreen.begin(title, subtitle + " | " + list.size() + " record(s)");
+        printConcernTable(list);
+        ConsoleScreen.end("select # or type ID | 0 back");
+
+        while (true) {
+            String choice = in.readLine("Select # or ID: ");
+            if (choice.isEmpty()) return null;   // input stream closed
+            if (choice.equals("0")) return null;
+
+            try {
+                int idx = Integer.parseInt(choice);
+                if (idx >= 1 && idx <= list.size()) {
+                    return list.get(idx - 1);
+                }
+            } catch (NumberFormatException ignored) {
+                // fall through to the ID lookup
+            }
+
+            Concern found = service.find(choice);
+            if (found != null) {
+                for (Concern c : list) {
+                    if (c.getTrackingId().equals(found.getTrackingId())) {
+                        return found;
+                    }
+                }
+            }
+            System.out.println("  ! No concern with that number or ID in this list.");
+        }
     }
 
     private void printConcernTable(List<Concern> list) {
-        System.out.printf("%-10s %-20s %-10s %-13s %-13s%n",
-                "ID", "CATEGORY", "URGENCY", "STATUS", "BARANGAY");
-        System.out.println("--------------------------------------------------------------------");
-        for (Concern c : list) {
-            System.out.println(c.summaryLine());
+        System.out.printf("%-3s %-10s %-20s %-10s %-13s %-13s%n",
+                "#", "ID", "CATEGORY", "URGENCY", "STATUS", "BARANGAY");
+        System.out.println("--------------------------------------------------------------------------");
+        for (int i = 0; i < list.size(); i++) {
+            System.out.printf("%-3d %s%n", i + 1, list.get(i).summaryLine());
+        }
+    }
+
+    /**
+     * Shared read-only detail view for citizens and administrators.
+     *
+     * @param viewer the logged-in user
+     * @param admin  true to offer the "Update this concern" shortcut
+     */
+    private void showConcernDetail(Concern c, User viewer, boolean admin) {
+        ConsoleScreen.begin("CONCERN DETAIL",
+                c.getTrackingId() + " | " + c.getStatus().getLabel());
+        System.out.println(c.detailReport(service.queuePosition(c.getTrackingId())));
+
+        if (admin && c.getResolvedAt() == null && c.getStatus() != Status.REJECTED) {
+            System.out.println("1) Update this concern");
+            System.out.println("0) Back");
+            ConsoleScreen.end("1 update | 0 back");
+            int choice = readMenuChoice(0, 1);
+            if (choice == -1) {
+                showHelp();
+            } else if (choice == 1) {
+                updateConcern((Admin) viewer, c);
+            }
+        } else {
+            ConsoleScreen.end("0 back");
+            ConsoleScreen.pause(in);
         }
     }
 
     /* ---------- Admin: triage ---------- */
 
     private void triageConsole(Admin admin) {
-        System.out.println("\n--- TRIAGE CONSOLE ---");
-        System.out.println("In queue: " + service.queueSize());
+        ConsoleScreen.begin("TRIAGE CONSOLE", "In queue: " + service.queueSize());
         Concern next = service.peekQueue();
         if (next == null) {
             System.out.println("Queue is empty.");
+            ConsoleScreen.end("0 back");
+            ConsoleScreen.pause(in);
             return;
         }
 
         List<Concern> top = service.queueSnapshot(5);
-        if (top.size() > 1) {
-            System.out.println("\nQueue order:");
-            System.out.printf("  %-3s %-10s %-20s %-10s %s%n",
-                    "#", "ID", "CATEGORY", "URGENCY", "BARANGAY");
-            for (int i = 0; i < top.size(); i++) {
-                Concern q = top.get(i);
-                System.out.printf("  %-3d %-10s %-20s %-10s %s%n",
-                        i + 1, q.getTrackingId(), q.getCategory().getLabel(),
-                        q.getPriority().name(), q.getBarangay());
-            }
-            System.out.println();
+        System.out.println("Queue order:");
+        System.out.printf("  %-3s %-10s %-20s %-10s %s%n",
+                "#", "ID", "CATEGORY", "URGENCY", "BARANGAY");
+        for (int i = 0; i < top.size(); i++) {
+            Concern q = top.get(i);
+            System.out.printf("  %-3d %-10s %-20s %-10s %s%n",
+                    i + 1, q.getTrackingId(), q.getCategory().getLabel(),
+                    q.getPriority().name(), q.getBarangay());
         }
-
+        if (service.queueSize() > top.size()) {
+            System.out.println("  ... and " + (service.queueSize() - top.size()) + " more");
+        }
+        System.out.println();
         System.out.println("Next up : " + next.getTrackingId() + " | " + next.getCategory().getLabel()
                 + " | " + next.getPriority().getLabel() + " | " + next.getBarangay()
                 + " | SLA " + next.slaHours() + "h");
-        if (!in.confirm("Process this concern now?")) {
-            System.out.println("No change.");
+        System.out.println("1) View details of a queued concern");
+        System.out.println("2) Process the head");
+        System.out.println("0) Back");
+        ConsoleScreen.end("1-2 choose | 0 back");
+
+        int choice = readMenuChoice(0, 2);
+        if (choice == -1) {
+            showHelp();
             return;
         }
-        Concern done = service.processNext(admin.getName());
-        if (done != null) {
-            System.out.println("Now IN PROGRESS: " + done.getTrackingId());
+        if (choice == 1) {
+            Concern c = pickConcern("QUEUE DETAIL", "Top of queue", top);
+            if (c != null) showConcernDetail(c, admin, true);
+            return;
+        }
+        if (choice == 2) {
+            if (!in.confirm("Process " + next.getTrackingId() + " now?")) {
+                System.out.println("No change.");
+                return;
+            }
+            Concern done = service.processNext(admin.getName());
+            if (done != null) {
+                ConsoleScreen.begin("CONCERN PROCESSED", done.getTrackingId());
+                System.out.println("Now IN PROGRESS: " + done.getTrackingId());
+                System.out.println("Office: " + done.department());
+                ConsoleScreen.end("Press Enter to return");
+                ConsoleScreen.pause(in);
+            }
         }
     }
 
     /* ---------- Admin: update ---------- */
 
     private void updateConcern(Admin admin) {
-        String id = in.readLine("Tracking ID: ");
-        Concern c = service.find(id);
-        if (c == null) {
-            System.out.println("Not found.");
-            return;
-        }
-        System.out.println(c.detailReport());
+        Concern c = pickConcern("UPDATE CONCERN", "Open concerns", service.openConcerns());
+        if (c == null) return;
+        updateConcern(admin, c);
+    }
+
+    private void updateConcern(Admin admin, Concern c) {
+        ConsoleScreen.begin("UPDATE CONCERN",
+                c.getTrackingId() + " | " + c.getStatus().getLabel());
+        System.out.println(c.summaryLine());
+        System.out.println("Description: " + c.getDescription());
 
         Status s = c.getStatus();
         if (s == Status.SUBMITTED) {
             System.out.println("1) Mark requirements complete and queue");
             System.out.println("2) Reject");
             System.out.println("0) Cancel");
+            ConsoleScreen.end("1-2 choose | 0 cancel");
             int opt = in.readInt("Choose: ", 0, 2);
             if (opt == 1) {
-                System.out.println(service.queueConcern(id, admin.getName()));
+                System.out.println(service.queueConcern(c.getTrackingId(), admin.getName()));
+                ConsoleScreen.end("Press Enter to return");
+                ConsoleScreen.pause(in);
             } else if (opt == 2) {
                 rejectConcern(c, admin);
             }
@@ -1454,83 +1770,183 @@ class ConcernApp {
             System.out.println("1) Reject");
             System.out.println("2) How to start work");
             System.out.println("0) Cancel");
+            ConsoleScreen.end("1-2 choose | 0 cancel");
             int opt = in.readInt("Choose: ", 0, 2);
             if (opt == 1) {
                 rejectConcern(c, admin);
             } else if (opt == 2) {
                 System.out.println("Use option 3 (Triage console) so priority order is respected.");
+                ConsoleScreen.pause(in);
             }
         } else if (s == Status.IN_PROGRESS) {
             System.out.println("1) Resolve");
             System.out.println("2) Reject");
             System.out.println("0) Cancel");
+            ConsoleScreen.end("1-2 choose | 0 cancel");
             int opt = in.readInt("Choose: ", 0, 2);
             if (opt == 1) {
-                System.out.println(service.resolve(id, admin.getName()));
+                System.out.println(service.resolve(c.getTrackingId(), admin.getName()));
+                ConsoleScreen.end("Press Enter to return");
+                ConsoleScreen.pause(in);
             } else if (opt == 2) {
                 rejectConcern(c, admin);
             }
         } else {
             System.out.println("Concern is already " + s.getLabel() + ". No further update is allowed.");
+            ConsoleScreen.end("0 back");
+            ConsoleScreen.pause(in);
         }
     }
 
     private void rejectConcern(Concern c, Admin admin) {
+        if (!in.confirm("Reject " + c.getTrackingId() + "?")) {
+            System.out.println("No change.");
+            ConsoleScreen.pause(in);
+            return;
+        }
         String reason = in.readLine("Reason: ");
         System.out.println(service.reject(c.getTrackingId(), reason, admin.getName()));
+        ConsoleScreen.end("Press Enter to return");
+        ConsoleScreen.pause(in);
     }
 
     /* ---------- Admin: urgency override ---------- */
 
     private void overridePriority(Admin admin) {
-        String id = in.readLine("Tracking ID: ");
-        Concern c = service.find(id);
-        if (c == null) {
-            System.out.println("Not found.");
-            return;
-        }
+        Concern c = pickConcern("OVERRIDE URGENCY", "Open concerns", service.openConcerns());
+        if (c == null) return;
+        overridePriority(admin, c);
+    }
+
+    private void overridePriority(Admin admin, Concern c) {
+        ConsoleScreen.begin("OVERRIDE URGENCY",
+                c.getTrackingId() + " | " + c.getPriority().getLabel());
         System.out.println("Current urgency: " + c.getPriority().getLabel());
+        System.out.println("Current SLA    : " + c.slaHours() + " hour(s)");
         Priority p = choosePriority();
-        System.out.println(service.overridePriority(id, p, admin.getName()));
+
+        if (service.queuePosition(c.getTrackingId()) == 0) {
+            System.out.println("This concern is not in the triage queue; the change only affects its SLA deadline.");
+        } else {
+            System.out.println("This concern is queued; it will be re-ordered in the triage queue.");
+        }
+        System.out.println(service.overridePriority(c.getTrackingId(), p, admin.getName()));
+        ConsoleScreen.end("Press Enter to return");
+        ConsoleScreen.pause(in);
     }
 
     /* ---------- Admin: remarks ---------- */
 
     private void addRemark(Admin admin) {
-        String id = in.readLine("Tracking ID: ");
-        Concern c = service.find(id);
-        if (c == null) {
-            System.out.println("Not found.");
-            return;
-        }
-        String remarks = in.readLine("Remark: ");
-        System.out.println(service.addRemarks(id, remarks, admin.getName()));
+        Concern c = pickConcern("ADD REMARK", "Open concerns", service.openConcerns());
+        if (c == null) return;
+        addRemark(admin, c);
     }
 
-    /* ---------- Admin: undo / audit ---------- */
-
-    private void undoAction(Admin admin) {
-        System.out.println("Undo actions available: " + service.undoDepth());
-        if (service.undoDepth() == 0) {
-            System.out.println("Nothing to undo.");
+    private void addRemark(Admin admin, Concern c) {
+        ConsoleScreen.begin("ADD REMARK", c.getTrackingId());
+        String current = c.getRemarks();
+        System.out.println("Current remark: " + (current.isEmpty() ? "(none)" : current));
+        if (!current.isEmpty() && !in.confirm("Replace the current remark?")) {
+            System.out.println("No change.");
+            ConsoleScreen.end("Press Enter to return");
+            ConsoleScreen.pause(in);
             return;
         }
-        if (!in.confirm("Undo the last action?")) {
+        String remarks = in.readLine("New remark    : ");
+        System.out.println(service.addRemarks(c.getTrackingId(), remarks, admin.getName()));
+        ConsoleScreen.end("Press Enter to return");
+        ConsoleScreen.pause(in);
+    }
+
+    /* ---------- Admin: undo / audit / reports ---------- */
+
+    private void undoAction(Admin admin) {
+        ConsoleScreen.begin("UNDO LAST ACTION", service.undoDepth() + " action(s) available");
+        if (service.undoDepth() == 0) {
+            System.out.println("Nothing to undo.");
+            ConsoleScreen.end("0 back");
+            ConsoleScreen.pause(in);
+            return;
+        }
+        System.out.println("Next undo: " + service.peekUndoDescription());
+        ConsoleScreen.end("y confirm | n cancel");
+        if (!in.confirm("Undo this action?")) {
             System.out.println("No change.");
+            ConsoleScreen.pause(in);
             return;
         }
         System.out.println(service.undoLast(admin.getName()));
+        ConsoleScreen.end("Press Enter to return");
+        ConsoleScreen.pause(in);
     }
 
     private void viewAuditLog() {
         List<String> log = service.auditLog();
-        System.out.println("\n--- AUDIT LOG (" + log.size() + ") ---");
+        ConsoleScreen.begin("AUDIT LOG", log.size() + (log.size() == 1 ? " entry" : " entries"));
+        System.out.println("Demo data is not audited; only live admin actions appear here.");
         if (log.isEmpty()) {
             System.out.println("(no administrative actions yet)");
-            return;
+        } else {
+            for (String line : log) {
+                System.out.println("  " + line);
+            }
         }
-        for (String line : log) {
-            System.out.println("  " + line);
+        ConsoleScreen.end("0 back");
+        ConsoleScreen.pause(in);
+    }
+
+    private void viewReports() {
+        ConsoleScreen.begin("SUMMARY REPORT", "Current state");
+        System.out.println(service.summaryReport());
+        ConsoleScreen.end("Press Enter to return");
+        ConsoleScreen.pause(in);
+    }
+
+    private void exportReports() {
+        ConsoleScreen.begin("EXPORT REPORTS", service.all().size() + " concern(s)");
+        System.out.println(service.exportReports());
+        System.out.println("Files : reports/summary.txt, reports/concerns.txt, reports/audit_log.txt");
+        System.out.println("Note  : export is a one-way snapshot; it is not reloaded on restart.");
+        ConsoleScreen.end("Press Enter to return");
+        ConsoleScreen.pause(in);
+    }
+
+    /* ---------- Help ---------- */
+
+    private void showHelp() {
+        ConsoleScreen.begin("HELP", "Menu map and rules");
+        System.out.println("ADMIN");
+        System.out.println(" 1 View all   2 Filter   3 Triage   4 Update   5 Override");
+        System.out.println(" 6 Remark     7 Undo     8 Audit    9 Reports  10 Export");
+        System.out.println();
+        System.out.println("CITIZEN");
+        System.out.println(" 1 Submit     2 Track by ID   3 My concerns");
+        System.out.println();
+        System.out.println("SLA    : EMERGENCY 2h | URGENT 24h | ROUTINE 72h");
+        System.out.println("Status : Submitted > Queued > In Progress > Resolved / Rejected");
+        System.out.println("Demo   : Maria Santos (San Juan) | Admin password admin123");
+        System.out.println("Screen : every screen is numbered; older screens stay above.");
+        ConsoleScreen.end("Press Enter to return");
+        ConsoleScreen.pause(in);
+    }
+
+    /**
+     * Reads a top-level menu choice. Returns -1 for "?" so the caller can open
+     * the help screen, and 0 when the input stream closes.
+     */
+    private int readMenuChoice(int min, int max) {
+        while (true) {
+            String text = in.readLine("Choose: ");
+            if (text.isEmpty()) return 0;   // input stream closed
+            if (text.equals("?")) return -1;
+            try {
+                int value = Integer.parseInt(text);
+                if (value >= min && value <= max) return value;
+            } catch (NumberFormatException ignored) {
+                // fall through to the error message
+            }
+            System.out.println("  ! Enter a number from " + min + " to " + max + ", or ? for help.");
         }
     }
 
