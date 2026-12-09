@@ -39,7 +39,8 @@ admins triage, prioritize, monitor and resolve them.
 ## 3. The Research Paper
 
 Source of truth: `docs/GROUP 9 OOP - Government_Paper.docx`.
-The PDF next to it is the current export.
+The PDF next to it is the current export. Sections 4–5 describe actual code behavior; if the
+paper and code differ, the code is the behavior reference and the paper is the requirement reference.
 
 ### 3.1 Problem statement (the four questions the code answers)
 
@@ -55,7 +56,7 @@ The PDF next to it is the current export.
 | **User Authentication & Roles** | Separate Admin and Citizen access via demo credentials (one predefined citizen, one admin password) plus a guest citizen login and role-specific menus. |
 | **Concern Submission** | Citizen provides name, contact, barangay, concern type, description. Each gets a unique tracking ID + timestamp. |
 | **Priority-Based Triage** | PriorityQueue orders by **urgency → submission time → tracking ID**. |
-| **Status Tracking** | Lifecycle: SUBMITTED → QUEUED → IN_PROGRESS → RESOLVED / REJECTED. |
+| **Status Tracking** | Lifecycle: SUBMITTED → QUEUED → IN_PROGRESS → RESOLVED; REJECTED is available from SUBMITTED, QUEUED or IN_PROGRESS. |
 | **SLA Monitoring** | EMERGENCY = **2 h**, URGENT = **24 h**, ROUTINE = **72 h**. Open concerns are flagged when overdue; resolved concerns are reported as on time or late. |
 | **Administrative Undo** | Stack reverses the latest admin action (status changes, urgency overrides, remarks). |
 | **Reports & Filtering** | Summaries by status, barangay, urgency, SLA breach. Filter by reporter, barangay, status, urgency, concern type. |
@@ -64,12 +65,12 @@ The PDF next to it is the current export.
 
 ### 3.3 Limitations (intentional — do NOT "fix" these)
 
-1. No database and no automatic persistence — RAM only; explicit text export is allowed and required.
+1. No database and no automatic persistence — RAM only; explicit text export is allowed and required. Multi-user database transactions are not supported.
 2. No GUI, web or mobile client, and no SMS or email notifications.
 3. No file uploads and no identity verification.
 4. No password encryption or account management (demo password only).
 5. Requirement readiness is a **yes/no** answer only.
-6. SLA durations and sample data are for **demonstration only**.
+6. SLA durations and sample data are for **demonstration only**; record accuracy depends on what users enter.
 7. Undo reverses **only the most recent** admin action per invocation.
 
 ### 3.4 OOP concepts the panel will ask about
@@ -77,14 +78,14 @@ The PDF next to it is the current export.
 | Concept | Where |
 |---|---|
 | **Abstraction** | `Concern` (abstract `department()`, `requiredDocuments()`), `User` (abstract `role()`) |
-| **Encapsulation** | `Concern` fields are `private` with getters/setters; only priority, remarks and status are settable |
+| **Encapsulation** | `Concern` fields are `private` with getters/setters; only priority, status, remarks and `resolvedAt` are settable |
 | **Inheritance** | `Admin`/`Citizen` extend `User`; four `*Concern` classes extend `Concern` |
 | **Polymorphism** | `department()` / `requiredDocuments()` overridden per office; `user instanceof Admin` menu dispatch |
 | **Enums** | `ConcernCategory`, `Priority`, `Status` (each with labels, `Priority` also carries SLA hours) |
 | **Factory** | `ConcernFactory.create()` maps category → subclass |
-| **Exception handling** | `InputHelper` — `NumberFormatException` and `NoSuchElementException` handled |
+| **Exception handling** | `InputHelper` — `NumberFormatException` and `NoSuchElementException` handled; export also catches `IOException` in `ConcernService` |
 | **Timestamps** | `LocalDateTime` + `DateTimeFormatter` |
-| **Audit log** | `List<String>` in `ConcernService`, written by every admin action |
+| **Audit log** | `List<String>` in `ConcernService`, written by every successful admin action (failed actions return without logging) |
 
 ---
 
@@ -108,15 +109,15 @@ Search for `=====` to jump between sections.
 
 **Editing rules:**
 
-- Keep the section order and the banners; they are the navigation system for a ~1,400-line file.
-- One top-level class per section. Do not nest classes.
+- Keep the section order and the banners; they are the navigation system for a 1,573-line file.
+- Group top-level types by section (several in sections 2–4). Do not nest classes.
 - Only `OneCaintaConsole` is `public`; every other type is package-private, which is what Java
   requires when several top-level types share one file.
 - The UI calls the service, the service uses the model, and the model knows nothing about the
   console. That direction stays even without packages.
-- `TRIAGE_ORDER` is `public static final` because `ConcernService` reads it; the other
-  package-private types (`UndoAction`, `InputHelper` methods) are internal by convention now,
-  not by compiler enforcement.
+- `TRIAGE_ORDER` is `public static final` (accessible to `ConcernService`); `UndoAction` and
+  `InputHelper` members are package-private and internal by convention. They share the unnamed
+  package, so this is not compiler isolation.
 
 ---
 
@@ -141,8 +142,8 @@ RESOLVED and REJECTED are **terminal**. A concern only sits in the queue while Q
 - `Priority` carries the hours: EMERGENCY 2, URGENT 24, ROUTINE 72. **Never change these.**
 - The clock starts at `submittedAt`, and `Concern.slaHours()` reads the **current** priority, so
   an urgency override immediately changes the deadline.
-- `isOverdue()` returns false for RESOLVED and REJECTED; those states are judged by
-  `wasResolvedLate()` instead.
+- `isOverdue()` returns false for RESOLVED and REJECTED. RESOLVED concerns are judged by
+  `wasResolvedLate()`; REJECTED has no `resolvedAt` and is neither late nor still open.
 - `resolve()` stamps `resolvedAt`; undo restores the previous value, including null.
 
 ### 5.3 Triage order
@@ -153,9 +154,10 @@ O(n) scans. That is acceptable at prototype scale and should be stated honestly 
 
 ### 5.4 Undo
 
-- One snapshot per admin action; `undoLast()` pops exactly one.
-- Snapshot stores previous status, previous priority, previous remarks, previous `resolvedAt`,
-  and whether the concern was in the queue, so queue membership is restored too.
+- One snapshot per successful admin action; `undoLast()` pops exactly one.
+- Snapshot stores the tracking ID, description, previous status, previous priority, previous
+  remarks, previous `resolvedAt`, and whether the concern was in the queue, so queue membership
+  is restored too.
 - Undo is itself appended to the concern history (`UNDO: ...`) and to the audit log. History is
   append-only; never delete entries.
 - Demo data is **not** undoable: `seedDemoData()` clears the stack and the audit log at the end.
@@ -188,14 +190,16 @@ overdue concerns and one resolved-late concern. Do not "simplify" this back to
 
 - History entry: `[MMM dd, yyyy HH:mm] text`.
 - Audit entry: `[MMM dd, yyyy HH:mm:ss] actor | action | CNT-XXXX`.
-- Tables use `printf` with fixed widths; `summaryLine()` is the shared row formatter.
+- Tables use `printf` with fixed widths; `summaryLine()` is the shared row formatter for normal
+  tables (the triage console formats its own rows).
 
 ### 5.10 Export
 
 - Menu 10 calls `exportReports()`, writing `reports/summary.txt`, `reports/concerns.txt` and
   `reports/audit_log.txt` with `BufferedWriter` (UTF-8), overwriting on each run.
+- Export is one-way; the console cannot reload exported files.
 - Export failures return a message; they never crash the console.
-- Export is read-only: it is not written to the audit log.
+- Export does not modify in-memory records or the audit log; it is not itself audited.
 - `reports/` is gitignored; never commit exported files.
 
 ---
@@ -220,7 +224,7 @@ overdue concerns and one resolved-late concern. Do not "simplify" this back to
 1. **Feature additions** (new barangay, category, report).
 2. **Bug fixes** (undo does not restore X).
 3. **Refactoring** (extract a method, rename a field).
-4. **Explanations** for defense prep (why HashMap is O(1), why a Stack for undo).
+4. **Explanations** for defense prep (why HashMap lookup is average O(1), why a Stack for undo).
 5. **Documentation** (README, class diagram, flowchart).
 6. **Test scenarios** (a walkthrough to demo triage).
 7. **Code review** against the paper's scope.
