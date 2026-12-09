@@ -61,6 +61,14 @@ scrollback but the newest one is obvious.
 | Citizen (demo) | option **2** — Maria Santos, San Juan |
 | Admin | option **3** — password **`admin123`** |
 
+### Presentation PC
+
+`presentation/run-presentation.bat` launches the compiled `OneCaintaConsole.jar`. It checks
+`presentation/runtime/bin/java.exe` first, then `JAVA_HOME`, `PATH` and common Java installs.
+If none is usable, it offers to download a temporary Temurin JRE 8 into `%TEMP%` (internet
+needed, no admin rights). For an offline class, copy a portable JRE into `presentation/runtime`
+before the presentation. See `presentation/README.md`.
+
 ---
 
 ## Project structure
@@ -69,6 +77,7 @@ scrollback but the newest one is obvious.
 Group 9 OOP - Government/
 ├── OneCaintaConsole.java      ← the entire program (hand-edited)
 ├── run.bat                    ← compile + run
+├── presentation/              ← classroom launcher + jar (optional)
 ├── README.md                  ← this file (human context)
 ├── docs/
 │   ├── AI_CONTEXT.md          ← context document for AI assistants
@@ -191,3 +200,4 @@ the panel only ever sees actions performed live during the demo.
   The PDF beside it is the current export; re-export from Word after any paper edit.
 - `docs/deck/One Cainta Console - Deck.pptx` — the nine-slide presentation; the PDF export
   sits beside it.
+- `presentation/README.md` — classroom launcher, jar and portable-Java fallback.
