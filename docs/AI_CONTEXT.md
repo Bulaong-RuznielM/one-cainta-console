@@ -1,6 +1,6 @@
 # One Cainta Console — AI Context Document
 
-Last updated: December 2026 (single-file app plus export, SLA outcomes and queue view)
+Last updated: December 2026 (single-file app plus export, SLA outcomes, queue view and screen-oriented UI)
 
 ---
 
@@ -27,7 +27,7 @@ admins triage, prioritize, monitor and resolve them.
 |---|---|
 | Language | Java 8+ (no `var`, no records, no switch expressions) |
 | Dependencies | **None** — standard library only |
-| UI | Console only |
+| UI | Console only; numbered screens, read-only detail view, numbered pickers |
 | Storage | **In memory only** — lost on exit; explicit text export to `reports/` |
 | Export | `BufferedWriter` → `reports/summary.txt`, `concerns.txt`, `audit_log.txt` (menu 10) |
 | Entry point | `OneCaintaConsole.main()` |
@@ -45,7 +45,7 @@ paper and code differ, the code is the behavior reference and the paper is the r
 ### 3.1 Problem statement (the four questions the code answers)
 
 1. How can a **HashMap** organize and retrieve concerns efficiently via unique tracking IDs?
-2. How can a **PriorityQueue** prioritize concerns by urgency and submission time?
+2. How can a **PriorityQueue** prioritize concerns by urgency, submission time and tracking ID?
 3. How can a **Stack** let admins undo previous actions while recording admin activity?
 4. How can an **ArrayList** support filtering and summary report generation?
 
@@ -57,6 +57,7 @@ paper and code differ, the code is the behavior reference and the paper is the r
 | **Concern Submission** | Citizen provides name, contact, barangay, concern type, description. Each gets a unique tracking ID + timestamp. |
 | **Priority-Based Triage** | PriorityQueue orders by **urgency → submission time → tracking ID**. |
 | **Status Tracking** | Lifecycle: SUBMITTED → QUEUED → IN_PROGRESS → RESOLVED; REJECTED is available from SUBMITTED, QUEUED or IN_PROGRESS. |
+| **Concern Viewing & Navigation** | Numbered concern browser and a shared read-only detail view for citizens and administrators; every screen is marked with a number and header instead of clearing the terminal. |
 | **SLA Monitoring** | EMERGENCY = **2 h**, URGENT = **24 h**, ROUTINE = **72 h**. Open concerns are flagged when overdue; resolved concerns are reported as on time or late. |
 | **Administrative Undo** | Stack reverses the latest admin action (status changes, urgency overrides, remarks). |
 | **Reports & Filtering** | Summaries by status, barangay, urgency, SLA breach. Filter by reporter, barangay, status, urgency, concern type. |
@@ -103,18 +104,22 @@ sections in dependency order:
 | 5. Undo | `UndoAction` | immutable snapshot for the Stack (incl. `resolvedAt`) |
 | 6. Service | `ConcernService` | HashMap, PriorityQueue, Stack, ArrayList, audit log, export, demo data |
 | 7. Input helper | `InputHelper` | defensive Scanner wrapper |
-| 8. UI | `ConcernApp` | login, citizen menu, admin menu, tables |
+| 8. UI | `ConcernApp`, `ConsoleScreen` | login, citizen/admin menus, numbered browser, shared detail view, screen markers |
 
 Search for `=====` to jump between sections.
 
 **Editing rules:**
 
-- Keep the section order and the banners; they are the navigation system for a 1,573-line file.
+- Keep the section order and the banners; they are the navigation system for a 1,989-line file.
 - Group top-level types by section (several in sections 2–4). Do not nest classes.
 - Only `OneCaintaConsole` is `public`; every other type is package-private, which is what Java
   requires when several top-level types share one file.
 - The UI calls the service, the service uses the model, and the model knows nothing about the
   console. That direction stays even without packages.
+- The terminal is never cleared. Every screen uses `ConsoleScreen.begin()/end()`, long output
+  calls `ConsoleScreen.pause()`, and the highest screen number is the current one.
+- Tables are numbered; selection goes through `pickConcern()`, which accepts a row number or a
+  tracking ID.
 - `TRIAGE_ORDER` is `public static final` (accessible to `ConcernService`); `UndoAction` and
   `InputHelper` members are package-private and internal by convention. They share the unnamed
   package, so this is not compiler isolation.
@@ -140,6 +145,7 @@ RESOLVED and REJECTED are **terminal**. A concern only sits in the queue while Q
 ### 5.2 SLA
 
 - `Priority` carries the hours: EMERGENCY 2, URGENT 24, ROUTINE 72. **Never change these.**
+- `Concern.dueAt()` = `submittedAt + slaHours()`; the detail view shows `Due` and `SLA state`.
 - The clock starts at `submittedAt`, and `Concern.slaHours()` reads the **current** priority, so
   an urgency override immediately changes the deadline.
 - `isOverdue()` returns false for RESOLVED and REJECTED. RESOLVED concerns are judged by
@@ -183,13 +189,18 @@ overdue concerns and one resolved-late concern. Do not "simplify" this back to
 ### 5.8 Accounts and menu ranges
 
 - Admin password `admin123`; demo citizen is Maria Santos (San Juan).
-- Citizen menu accepts `0–3`; admin menu accepts `0–10`; login accepts `0–3`.
+- Citizen menu accepts `0–3`; admin menu accepts `0–10`; login accepts `0–3`. Top-level menus
+  also accept `?` for help.
 - Seven barangays: San Juan, San Andres, San Isidro, Sto. Domingo, San Roque, Sta. Rosa, Sto. Niño.
 
 ### 5.9 Output formats
 
 - History entry: `[MMM dd, yyyy HH:mm] text`.
 - Audit entry: `[MMM dd, yyyy HH:mm:ss] actor | action | CNT-XXXX`.
+- Screen header: `>> LATEST SCREEN n | title | subtitle`; footer: `[SCREEN n] hint`.
+- Tables have a `#` column; select by row number or tracking ID.
+- `detailReport()` shows `Due`, `SLA state` and an optional `Queue` line; the exported
+  `concerns.txt` has the same fields but no queue line.
 - Tables use `printf` with fixed widths; `summaryLine()` is the shared row formatter for normal
   tables (the triage console formats its own rows).
 
@@ -202,6 +213,20 @@ overdue concerns and one resolved-late concern. Do not "simplify" this back to
 - Export does not modify in-memory records or the audit log; it is not itself audited.
 - `reports/` is gitignored; never commit exported files.
 
+### 5.11 UI and navigation
+
+- Every screen starts with `>> LATEST SCREEN n | title | subtitle` and ends with
+  `[SCREEN n] hint`. The highest number is the current screen.
+- The terminal is never cleared; older screens remain in the scrollback. Do not add `cls` or
+  ANSI clear codes.
+- `?` opens the help screen from the top-level menus; `0` backs out or logs out.
+- Tables are numbered. `pickConcern()` accepts a row number or a tracking ID from the displayed list.
+- `showConcernDetail()` is shared by citizens and administrators. Citizens see it read-only;
+  administrators get an `Update this concern` shortcut only for open concerns.
+- `submitConcern()` shows a preview and creates nothing until the user chooses Submit.
+- Reports, the audit log and export pause with `Press Enter to continue...`. Citizen detail
+  views pause; admin detail ends with an Update or Back prompt.
+
 ---
 
 ## 6. Coding Conventions
@@ -211,8 +236,11 @@ overdue concerns and one resolved-late concern. Do not "simplify" this back to
 - **Names**: `PascalCase` classes, `camelCase` methods/fields, `UPPER_SNAKE` enum constants.
 - **Comments**: Javadoc `/** */` for public classes/methods; `//` for inline logic.
 - **Section banners** like `/* ---------- Submission ---------- */` — keep them, they help the panel navigate.
-- **Output**: `printf` with aligned columns for tables, `println` for prose.
-- **Input**: always through `InputHelper`, never a raw `Scanner` in the UI.
+- **Output**: `printf` with aligned columns for tables, `println` for prose. Wrap screens with
+  `ConsoleScreen.begin()` / `end()`; long output ends with `ConsoleScreen.pause()`. Never clear
+  the terminal.
+- **Input**: always through `InputHelper`, never a raw `Scanner` in the UI. Top-level menus use
+  `readMenuChoice()` (`?` = help); the admin password uses `readPassword()`.
 - **Errors**: never crash — catch and re-prompt, or return a message string.
 - **No dead code, no `System.exit()` mid-flow.**
 - Explicit loops are preferred over streams/`Optional`; a comparator lambda is fine.
@@ -228,6 +256,7 @@ overdue concerns and one resolved-late concern. Do not "simplify" this back to
 5. **Documentation** (README, class diagram, flowchart).
 6. **Test scenarios** (a walkthrough to demo triage).
 7. **Code review** against the paper's scope.
+8. **UI/QoL refinements** (screen markers, numbered browser, detail view, submit preview).
 
 When producing code:
 
@@ -265,6 +294,8 @@ The paper in `docs/` is the current revision:
   Significance) were **deliberately removed** by the group; do not re-add them to the ToC without
   real content.
 - The **Status** definition reads "Submitted, Queued, In Progress, Resolved, or Rejected".
+- The Scope now includes **Concern Viewing and Navigation**: a numbered browser, shared
+  read-only detail view for citizens and administrators, and screen markers.
 - **File Output** is implemented (`BufferedWriter`, menu 10), and the Limitations paragraph is
   accurate.
 - The title page reads "December 2026" and the ToC page numbers match the exported PDF.
@@ -282,6 +313,9 @@ Before writing code, confirm you understand:
 - The SLA values: 2 / 24 / 72 hours.
 - The 7 limitations in §3.3.
 - The 5 statuses and terminal states.
+- The screen frame: `ConsoleScreen` headers/footers, no clearing, pauses, and `?` help.
+- The numbered picker and the shared read-only detail view for citizens and administrators.
+- The submit preview before `service.submit()`.
 - The export contract (menu 10 → `reports/`) and the `resolvedAt` SLA outcomes.
 - The eight-section layout and that the file is edited by hand.
 

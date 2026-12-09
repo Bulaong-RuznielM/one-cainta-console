@@ -39,6 +39,20 @@ in dependency order, and the header carries a contents map plus a quick referenc
 values you are most likely to change (barangays, categories, SLA hours, demo records,
 password). Search for `=====` to jump between sections.
 
+### Navigation and screens
+
+Every menu and result is a numbered screen. The current one starts with
+`>> LATEST SCREEN n | ...` and ends with `[SCREEN n] ...`, so older screens stay in the
+scrollback but the newest one is obvious.
+
+- `?` opens the help screen from the login, citizen and admin menus.
+- `0` backs out of a screen or logs out.
+- Tables are numbered; select a row by number, or type a tracking ID when the prompt allows it.
+- After reports, the audit log and export, press Enter. Citizen detail views also pause;
+  admin detail ends with Update or Back.
+- Citizens can open **3) My concerns**, select a row, and read the full record without
+  entering an ID; **2) Track a concern by ID** opens the same read-only view.
+
 ### Demo accounts
 
 | Login | Credentials |
@@ -79,7 +93,7 @@ Inside `OneCaintaConsole.java`:
 | 5. Undo | `UndoAction` |
 | 6. Service | `ConcernService` |
 | 7. Input helper | `InputHelper` |
-| 8. UI | `ConcernApp` |
+| 8. UI | `ConcernApp`, `ConsoleScreen` |
 
 Sections are in dependency order: the UI calls the service, the service uses the model, and
 the model knows nothing about the console.
@@ -94,6 +108,8 @@ the model knows nothing about the console.
 | Concern submission | `ConcernService.submit()`, `ConcernFactory.create()` |
 | Priority-based triage | `Concern.TRIAGE_ORDER`, `PriorityQueue` in `ConcernService` |
 | Status tracking | `Status`, `queueConcern / processNext / resolve / reject` |
+| Concern viewing | `ConcernApp.pickConcern()` and `showConcernDetail()` — citizens and admins |
+| Screen navigation | `ConsoleScreen.begin() / end() / pause()` |
 | SLA monitoring | `Priority` (2 / 24 / 72 h), `Concern.isOverdue()` |
 | Administrative undo | `UndoAction`, `Stack<UndoAction>`, `undoLast()` |
 | Reports and filtering | `ConcernService.filter()` and `summaryReport()` |
@@ -125,26 +141,29 @@ the panel only ever sees actions performed live during the demo.
 ## Five-minute demo script
 
 1. **Admin → 9) Reports.** Show 6 records, all five statuses, the SLA outcomes block
-   (1 resolved late, 4 still open) and two concerns under *Beyond SLA*.
-2. **Admin → 3) Triage console.** The head is **CNT-0005** (Peace & Order, filed 20 minutes
-   ago), not CNT-0003 (Streetlight, filed 5 hours ago). That is the PriorityQueue proving
-   urgency beats submission time. Process it.
-3. **Admin → 7) Undo last action.** CNT-0005 returns to QUEUED and is re-inserted into the
-   queue — the Stack restoring the old state, including queue membership.
-4. **Admin → 4) Update → CNT-0004.** Requirements are still missing, so it is SUBMITTED and
-   overdue. Choose *1) Mark requirements complete and queue*.
-5. **Admin → 5) Override urgency → CNT-0004 → Emergency.** It is now the queue head; show it
-   in **3) Triage console** (answer **n** at the process prompt), then undo the override.
-6. **Admin → 8) Audit log.** Every action taken in steps 2–5 is listed with a timestamp; the
-   undo is logged too, so the trail is never hidden.
-7. **Logout → 2) Demo citizen → 1) Submit a concern.** Pick *Flooding*; the system assigns
-   EMERGENCY and shows the required documents (polymorphic `requiredDocuments()`). Answer
-   **y** and note the new tracking ID.
-8. **Citizen → 2) Track a concern.** Paste the ID; show the timeline and the SLA line.
-9. **Logout → Admin → 2) Filter → 1) By barangay → San Juan.** The ArrayList filter returns
-   all three San Juan records.
-10. **Admin → 10) Export reports.** Open `reports/summary.txt`, `concerns.txt` and
-    `audit_log.txt` — the BufferedWriter output the paper describes.
+   (1 resolved late, 4 still open) and two concerns under *Beyond SLA*. Press Enter.
+2. **Admin → 3) Triage console → 2) Process the head → y.** The head is **CNT-0005**
+   (Peace & Order, filed 20 minutes ago), not CNT-0003 (Broken Streetlight, filed
+   5 hours ago). That is the PriorityQueue proving urgency beats submission time. Press Enter.
+3. **Admin → 7) Undo last action → y.** CNT-0005 returns to QUEUED and is re-inserted
+   into the queue — the Stack restoring the old state, including queue membership. Press Enter.
+4. **Admin → 4) Update a concern → select 3) Road Damage → 1) Mark requirements complete and queue.**
+   Requirements are still missing, so it is SUBMITTED and overdue. Press Enter.
+5. **Admin → 5) Override urgency → select 3) Road Damage → 1) Emergency.** It is now the queue head.
+   Show it through **3) Triage console → 1) View details → select 1**, then **0) Back**.
+   Return to **7) Undo last action → y** and press Enter.
+6. **Admin → 8) Audit log.** Every action taken in steps 2-5 is listed with a timestamp; the
+   undo is logged too, so the trail is never hidden. Press Enter.
+7. **Logout → 2) Demo citizen → 1) Submit a concern.** Pick *Flooding*, type a short description,
+   answer **y** for readiness, then choose **1) Submit** in the preview. Press Enter.
+8. **Citizen → 3) My concerns → select the new row** (row 3 for Maria; or **2) Track a concern by ID** and paste it).
+   Show the full record: description, due time, SLA state, queue position and history. Press Enter,
+   then choose **0) Back** to return to the menu.
+9. **Logout → Admin → 2) Filter → 1) By barangay → San Juan.** The filter returns **3 rows**;
+   select one to open its detail, then **0) Back** and **0) Back**.
+10. **Admin → 10) Export reports.** Press Enter, then open `reports/summary.txt`, `concerns.txt`
+    and `audit_log.txt` — the BufferedWriter output the paper describes. Finish with **0) Logout**
+    and **0) Exit**.
 
 ---
 
