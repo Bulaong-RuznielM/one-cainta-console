@@ -884,7 +884,7 @@ class ConcernService {
         Map<String, Integer> byBarangay = new TreeMap<>();
         for (Concern c : all) {
             String b = c.getBarangay();
-            byBarangay.put(b, byBarangay.get(b) + 1);
+            byBarangay.put(b, byBarangay.getOrDefault(b, 0) + 1);
         }
         sb.append("\nBy barangay:\n");
         for (Map.Entry<String, Integer> e : byBarangay.entrySet()) {
