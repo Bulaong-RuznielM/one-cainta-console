@@ -25,12 +25,14 @@ run.bat
 **Any platform, manual:**
 
 ```bash
-javac -d out OneCaintaConsole.java
-java -cp out OneCaintaConsole
+javac -encoding UTF-8 -d out OneCaintaConsole.java
+java -Dfile.encoding=UTF-8 -cp out OneCaintaConsole
 ```
 
-`run.bat` does those two commands, plus a quick setup and build-failure check. Compiled `.class` files land in `out/`, which is
-generated and safe to delete.
+`run.bat` does those two commands, plus a quick setup and build-failure check. The
+`-encoding UTF-8` flag matters because the source contains a barangay named `Sto. Niño`;
+without it, `javac` reads the file as the Windows code page and the name prints as
+`Sto. NiÃ±o`. Compiled `.class` files land in `out/`, which is generated and safe to delete.
 
 ### Editing the file
 

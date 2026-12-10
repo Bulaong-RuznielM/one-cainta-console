@@ -5,6 +5,10 @@ out/
 # Generated exports
 reports/
 
+# Staged portable JRE (local only, about 100 MB)
+presentation/runtime/*
+!presentation/runtime/README.txt
+
 # IDE and OS noise
 .idea/
 .vscode/
