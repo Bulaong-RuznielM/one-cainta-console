@@ -202,4 +202,6 @@ the panel only ever sees actions performed live during the demo.
   The PDF beside it is the current export; re-export from Word after any paper edit.
 - `docs/deck/One Cainta Console - Deck.pptx` — the nine-slide presentation; the PDF export
   sits beside it.
+- `docs/Presentation Guide.pdf` — six-page runbook: timing, exact demo keys, Q&A answers,
+  failure recovery and the final checklist. Print one copy for the group.
 - `presentation/README.md` — classroom launcher, jar and portable-Java fallback.
